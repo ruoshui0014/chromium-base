@@ -1,0 +1,20 @@
+# Build output
+build/
+.xmake/
+_probe/
+compile_commands.json
+.vscode/compile_commands.json
+*.obj
+*.pdb
+*.ilk
+*.exp
+*.lib
+*.exe
+
+# Local toolchain drop-in (see README: tools/llvm/bin)
+tools/llvm/
+
+# Editor / OS noise
+.DS_Store
+Thumbs.db
+
