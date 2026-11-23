@@ -23,7 +23,7 @@
 #include "base/message_loop/watchable_io_message_pump_posix.h"
 #include "base/threading/thread_checker.h"
 #include "base/time/time.h"
-#include "third_party/abseil-cpp/absl/container/inlined_vector.h"
+#include "absl/container/inlined_vector.h"
 
 #if DCHECK_IS_ON()
 #include <deque>

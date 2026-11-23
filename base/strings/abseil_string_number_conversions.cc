@@ -7,7 +7,7 @@
 #include <string_view>
 
 #include "base/strings/string_number_conversions_internal.h"
-#include "third_party/abseil-cpp/absl/numeric/int128.h"
+#include "absl/numeric/int128.h"
 
 namespace base {
 

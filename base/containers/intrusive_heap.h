@@ -145,7 +145,7 @@
 #include "base/compiler_specific.h"
 #include "base/memory/ptr_util.h"
 #include "base/types/cxx23_from_range.h"
-#include "third_party/abseil-cpp/absl/container/inlined_vector.h"
+#include "absl/container/inlined_vector.h"
 
 namespace base {
 

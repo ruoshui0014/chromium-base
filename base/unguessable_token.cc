@@ -13,7 +13,7 @@
 #include "build/build_config.h"
 
 #if !BUILDFLAG(IS_NACL)
-#include "third_party/boringssl/src/include/openssl/mem.h"
+#include <openssl/mem.h>
 #endif
 
 namespace base {

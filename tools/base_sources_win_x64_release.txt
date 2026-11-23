@@ -400,14 +400,6 @@ base/win/winrt_storage_util.cc
 base/win/wmi.cc
 base/win/wrapped_window_proc.cc
 base/trace_event/trace_event_stub.cc
-base/third_party/double_conversion/double-conversion/bignum-dtoa.cc
-base/third_party/double_conversion/double-conversion/bignum.cc
-base/third_party/double_conversion/double-conversion/cached-powers.cc
-base/third_party/double_conversion/double-conversion/double-to-string.cc
-base/third_party/double_conversion/double-conversion/fast-dtoa.cc
-base/third_party/double_conversion/double-conversion/fixed-dtoa.cc
-base/third_party/double_conversion/double-conversion/string-to-double.cc
-base/third_party/double_conversion/double-conversion/strtod.cc
 base/third_party/cityhash/city.cc
 base/third_party/cityhash_v103/src/city_v103.cc
 base/third_party/superfasthash/superfasthash.c

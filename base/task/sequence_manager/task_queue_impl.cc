@@ -38,7 +38,7 @@
 #include "base/time/time.h"
 #include "base/trace_event/base_tracing.h"
 #include "build/build_config.h"
-#include "third_party/abseil-cpp/absl/container/inlined_vector.h"
+#include "absl/container/inlined_vector.h"
 
 namespace base::sequence_manager::internal {
 

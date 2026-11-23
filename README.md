@@ -6,14 +6,15 @@
 - 上游来源：`E:\src\chromium120.0.6099.299\src\base`（Chromium 120.0.6099.299）
 - 目标平台：**Windows x64**（编译器必须是 clang-cl，上游 `base/BUILD.gn` 里明确
   `assert(!is_win || is_clang, "only clang-cl is supported on Windows")`）
-- 构建产物：`base.lib`（静态库）+ `absl.lib` + `base_tests.exe` + `base_smoke.exe`
+- 构建产物：`base.lib`（静态库）+ `base_tests.exe` + `base_smoke.exe`
 
 ## 当前状态（已验证）
 
 | 项目 | 结果 |
 | --- | --- |
-| `base.lib` 编译 + 归档 | ✅ 通过（416 个 base 翻译单元 + abseil + 5 个 shim/替换实现） |
-| `base_tests.exe`（googletest） | ✅ 72 个用例，**71 通过 / 1 跳过**（跳过项为仅 Debug 生效的 ThreadChecker 检查） |
+| 第三方依赖 | ✅ 5 个来自 **xmake-repo**（abseil / zlib / double-conversion / BoringSSL / gtest），只有仓库里没有的 3 个才 vendored |
+| `base.lib` 编译 + 归档 | ✅ 通过（408 个 base 翻译单元） |
+| `base_tests.exe`（gtest） | ✅ 72 个用例，**71 通过 / 1 跳过**（跳过项为仅 Debug 生效的 ThreadChecker 检查） |
 | `base_smoke.exe`（不依赖 googletest） | ✅ 通过 |
 | 一键脚本 `build.ps1` | ✅ 配置 + 编译 + 运行全部测试 |
 | 全量重建（删除 build/ 后） | ✅ 可复现 |
@@ -28,6 +29,8 @@
 - **clang-cl**（Chromium 自带 LLVM，或任意 LLVM ≥ 17）。查找顺序：
   `-ClangDir` 参数 → `$env:BASE_LLVM_DIR` → `tools/llvm/bin` → Chromium 检出里的
   `third_party/llvm-build/Release+Asserts/bin` → `PATH`
+- 首次构建需要网络：xmake 会从 xmake-repo 下载并构建上表里的 5 个依赖
+  （之后走 xmake 包缓存，可离线构建）
 
 ```powershell
 .\build.ps1                 # 配置 + 编译 + 运行测试
@@ -40,31 +43,59 @@
 ```powershell
 # 先把 clang-cl 所在目录加入 PATH
 $env:PATH = "$env:BASE_LLVM_DIR;$env:PATH"
-xmake f -m release -y
+xmake f -m release --runtimes=MD -y     # 首次会安装 xmake-repo 依赖
 xmake build -j 16 base base_tests base_smoke
-xmake run base_tests          # 或 .\build\tests\base_tests.exe
+.\build\tests\base_tests.exe            # 或 xmake run base_tests
 ```
+
+## 第三方依赖：先查 xmake-repo，有则用之
+
+每个依赖都先用 `xrepo search <name>` / `xrepo info <name>` 在 xmake-repo 中查询，
+存在的就直接作为 xmake 包使用，并把版本对齐 Chromium 120 所用的版本：
+
+| 依赖 | xmake-repo | 使用方式 | 版本 | 说明 |
+| --- | --- | --- | --- | --- |
+| abseil | ✅ `abseil` | `add_requires` | **20230802.1** | Chromium 120 同期的 LTS；xmake-repo 提供该版本，直接 pin |
+| zlib | ✅ `zlib` | `add_requires` | **v1.3.1** | `base/metrics/crc32.cc` 用 `crc32_z` |
+| double-conversion | ✅ `double-conversion` | `add_requires` | **v3.3.0** | 替代 `base/third_party/double_conversion`（Chromium 的副本只是拆分了源文件） |
+| BoringSSL | ✅ `boringssl` | `add_requires` | **2025.11.24** | 完整 BoringSSL（MD5/SHA-1/SHA-256/RAND/CRYPTO_memcmp），替代最初的 CNG 替身 |
+| googletest | ✅ `gtest` | `add_requires` | **v1.14.0** | 仅测试用（`gmock=false`），Chromium 120 DEPS 固定的提交接近 v1.14 |
+| modp_b64 | ❌ 无此包 | vendored | — | `third_party/modp_b64` |
+| cityhash | ❌ 无此包 | vendored | 1.0.3 系 | `base/third_party/cityhash` |
+| cityhash_v103 | ❌ 无此包 | vendored | v1.0.3 | `base::PersistentHash` **要求哈希值跨版本稳定**，必须用 Chromium 固定副本 |
+| superfasthash | ❌ 无此包 | vendored | — | `base::Hash(std::string)` |
+| nspr (prtime) | ❌ 无此包 | vendored | — | `base/third_party/nspr` 为 Chromium 裁剪副本 |
+| icu_utf.h | — | vendored | 仅头文件 | ICU 无关的 UTF 辅助，非独立库 |
+
+实现要点：
+
+- 依赖声明在 [xmake.lua](xmake.lua) 顶部（`add_requires(...)`），target 用
+  `add_packages(...)` 引入头文件与链接库。
+- Chromium 的源码里写的是**树内路径**（如 `#include "third_party/abseil-cpp/absl/..."`），
+  而 xmake 包提供的是标准路径。这个差异由
+  [tools/extract_from_chromium.py](tools/extract_from_chromium.py) 的
+  `INCLUDE_REWRITES` 自动重写（本次共 42 个文件），见下文「抽取脚本」。
+- **运行库**：xmake-repo 的包默认用动态 CRT（`/MD`），因此本项目的 target 也固定
+  `runtimes = MD`（`xmake f --runtimes=MD`）。Chromium 官方用 `/MT`，这是为包兼容做的取舍。
+- `base/gtest_prod_util.h` 会被 `base/time/time.h` 等公开头文件包含，所以 `base`
+  target 也需要 gtest 的头文件（只编译期，不链接）。
 
 ## 目录结构
 
 ```
-base/           裁剪后的 Chromium //base 源码（416 个 .cc + 全部头文件）
-  third_party/  base 自带的第三方代码：double_conversion / cityhash /
-                cityhash_v103 / superfasthash / nspr / icu_utf（仅头文件）
-build/          xmake 构建输出目录（不提交；注意 Chromium 原来的 build/ 头文件
+base/           裁剪后的 Chromium //base 源码（408 个 .cc + 全部头文件）
+  third_party/  base 自带、xmake-repo 没有的第三方代码：
+                cityhash / cityhash_v103 / superfasthash / nspr / icu_utf（仅头文件）
+build/          xmake 构建输出目录（不提交；Chromium 原来的 build/ 头文件
                 已挪到 build_config/，避免与输出目录冲突）
 build_config/   Chromium 的 build/build_config.h 与 build/buildflag.h
 gen/            GN 原本在构建时生成的头文件（*_buildflags.h 等），
                 由 tools/gen_config.py 生成
 shims/          裁剪后仍被引用的少量符号的替代实现（tracing / partition_alloc）
-testing/        Chromium 的 gtest/gmock 转发头（test_only）
+testing/        Chromium 的 gtest/gmock 转发头（已改为 include xmake 包的 gtest）
 tests/          测试：googletest 用例 + 无依赖冒烟测试
 third_party/
-  abseil-cpp/   absl（//base 的容器/字符串依赖）
-  boringssl/    BoringSSL 的**极简替身**（4 个头 + CNG 实现），非完整 BoringSSL
-  googletest/   googletest/src（Chromium DEPS 固定版本，用于测试）
-  modp_b64/     base64 依赖
-  zlib/         zlib 的**极简替身**（只实现 crc32_z）
+  modp_b64/     base64 依赖（xmake-repo 没有此包）
 tools/          抽取/生成/诊断脚本
 xmake.lua       构建脚本（替换 base/BUILD.gn 的 5472 行）
 build.ps1       一键构建 + 测试
@@ -82,12 +113,14 @@ Chromium 基础设施（perfetto、PartitionAlloc、ICU、Rust、libc++）的子
 | 翻译单元清单 | 直接取自 GN 产物 `out/clang_x64_release/obj/base/base.ninja`（Windows x64 official release 的 448 个 TU），见 `tools/base_sources_win_x64_release.txt` | 与上游编译集合一致，不是手工挑的 |
 | `enable_base_tracing = false` | 去掉 `base/trace_event/**`、`base/tracing/**`，改用上游的 `trace_event/trace_event_stub.cc` + `shims/trace_event_disabled.cc` | 该开关对应上游 GN 的 else 分支；避免引入 perfetto/protobuf。`TRACE_EVENT` 宏编译为 no-op |
 | `use_partition_alloc = false` | 去掉 `base/allocator/**`、`base/sampling_heap_profiler/**`；保留 partition_alloc **头文件**（`raw_ptr` 需要）并加 `shims/partition_alloc_disabled.cc` | 免去编译/链接整个 PartitionAlloc；`raw_ptr` 退化为 no-op 实现，`malloc` 由 CRT 提供 |
-| BoringSSL | 用 4 个兼容头 + Windows CNG（bcrypt）实现 MD5 / SHA-1 / SHA-256 / RAND_bytes / CRYPTO_memcmp | 完整 BoringSSL 有 135 MB，base 只用到 5 个函数；`tests/crypto_hash_test.cc` 用标准测试向量验证 |
-| zlib | 只实现 `crc32_z`（`base/metrics/crc32.cc` 唯一用到的符号） | 避免为一张 CRC 表引入整个 zlib |
+| BoringSSL | 使用 xmake-repo 的 `boringssl 2025.11.24` | 完整实现，安全更新有保障；不再需要自定义 CNG 替身 |
+| zlib | 使用 xmake-repo 的 `zlib v1.3.1` | `crc32_z` 由真实 zlib 提供 |
+| double-conversion | 使用 xmake-repo 的 `double-conversion v3.3.0` | 删除 `base/third_party/double_conversion`，include 改为 `<double-conversion/...>` |
+| abseil | 使用 xmake-repo 的 `abseil 20230802.1` | 版本对齐 Chromium 120 |
 | Rust JSON 解析器 | `base/json/json_reader.cc` 改为 C++ 实现（复用上游已有的 `internal::JSONParser` 回退路径） | 上游 120 默认走 Rust `serde_json_lenient`；该文件是唯一的 Rust 依赖点，替换后行为与原 C++ 路径一致 |
 | Rust 日志桥 | `gen/base/logging/rust_logger.rs.h` 提供 `init_rust_log_crate()` 的 no-op 内联实现 | `base/logging.cc` 无条件调用它；没有 Rust 代码时无需初始化 |
 | ICU / i18n | 未包含（`//base:i18n` 是独立 GN target） | `//base:base` 本身不依赖 ICU，只依赖 `base/third_party/icu/icu_utf.h`（纯头文件，已保留） |
-| libc++ | 使用 MSVC STL + `/MT` | Chromium 官方用自带 libc++，但 libc++ 需要额外编译/打包库；base 的公开接口与 STL 实现无关 |
+| libc++ | 使用 MSVC STL + `/MD` | Chromium 官方用自带 libc++，但 libc++ 需要额外编译/打包库；base 的公开接口与 STL 实现无关 |
 | 平台代码 | 只编译 Windows 分支（`_win.cc`、`win/**`） | 抽取自 Windows x64 的 GN 目标；android/apple/fuchsia/posix 源文件未纳入 |
 | `base/test/`、fuzzer、perftests | 未包含 | 它们是独立的 GN target；测试模块由 `tests/` 用 googletest 重写 |
 
@@ -108,11 +141,15 @@ Chromium 基础设施（perfetto、PartitionAlloc、ICU、Rust、libc++）的子
 | GN | xmake | 说明 |
 | --- | --- | --- |
 | `//base:base`（component/static_library） | `target("base")` (`static`) | `base/*.cc` + `base/**/*.cc` + shims |
-| `//third_party/abseil-cpp:absl` | `target("absl")` | 全部非测试 TU |
-| `//base:base_unittests` | `target("base_tests")` | `tests/*.cc` + gtest |
-| `//testing/gtest`、`//testing/gmock` | `target("gtest")` | `gtest-all.cc` + `gmock-all.cc` |
+| `//third_party/abseil-cpp:absl` | **xmake-repo `abseil` 包** | 不再 vendored/自建 target |
+| `//third_party/boringssl` | **xmake-repo `boringssl` 包** | 不再有 CNG 替身 |
+| `//third_party/zlib` | **xmake-repo `zlib` 包** | 只用到 `crc32_z` |
+| `//base/third_party/double_conversion` | **xmake-repo `double-conversion` 包** | `static_library("double_conversion")` → package |
+| `//testing/gtest`、`//testing/gmock` | **xmake-repo `gtest` 包** | `gmock=false` |
+| `//base:base_unittests` | `target("base_tests")` | `tests/*.cc` + gtest 包 |
 | `//base:base_static` | 并入 `target("base")` | `base_switches.cc` 等 |
-| `//base/third_party/*` | 并入 `target("base")` | double_conversion、cityhash、superfasthash、nspr |
+| `//base/third_party/{cityhash,cityhash_v103,superfasthash,nspr}` | 并入 `target("base")` | xmake-repo 没有对应包 |
+| `//third_party/modp_b64` | 并入 `target("base")` | xmake-repo 没有对应包 |
 | GN `buildflag_header` 目标 | `gen/**/*buildflags.h` | 由 `tools/gen_config.py` 生成 |
 | `build/config/compiler:*` 等编译参数 | `BASE_CXXFLAGS` / `BASE_DEFINES` | 逐条对照 `base.ninja` 手写，去掉 LTO/PGO/clang 插件/`-Werror` |
 
@@ -121,7 +158,7 @@ Chromium 基础设施（perfetto、PartitionAlloc、ICU、Rust、libc++）的子
 `clang-cl` 命令行（MSVC 头文件与 Windows SDK 的 `-imsvc` 路径由 xmake 的 clang-cl
 工具链自动提供）。
 
-`BASE_CXXFLAGS` 里**刻意保留**了影响语义的开关（`/GR-`、`/Zc:twoPhase`、`/MT`、
+`BASE_CXXFLAGS` 里**刻意保留**了影响语义的开关（`/GR-`、`/Zc:twoPhase`、
 `-fno-delete-null-pointer-checks`、`-fmsc-version=1934` 等），**刻意去掉**了只服务于
 Chromium CI 的东西：`-flto=thin`、`-fprofile-use`(PGO)、`find-bad-constructs`/
 `raw-ptr-plugin`/`unsafe-buffers` 插件、`/WX`、`/guard:cf`、libc++ 相关宏。
@@ -149,7 +186,7 @@ python tools/gen_config.py
 
 | 脚本 | 作用 |
 | --- | --- |
-| `tools/extract_from_chromium.py` | 从 Chromium 检出重新抽取源码（包含 TU 清单的来源、裁剪规则、额外依赖） |
+| `tools/extract_from_chromium.py` | 从 Chromium 检出重新抽取源码：TU 清单来源、裁剪规则、额外依赖、**第三方 include 前缀重写**（指向 xmake-repo 包）、本地补丁 |
 | `tools/snapshot_buildflags.py` | 从 GN 的 `gen/` 快照出 `tools/buildflags.py`（迁移用，一次性） |
 | `tools/gen_config.py` | 生成 `gen/`（可重复执行） |
 | `tools/probe_compile.py` | 并行编译全部 TU 并汇总**所有**错误（xmake 遇错即停，排错时很有用） |
@@ -165,7 +202,7 @@ python tools/gen_config.py
 | `tests/task_test.cc` | ThreadPool 投递/延时/Flush、RunLoop、Timer、当前线程 TaskRunner |
 | `tests/threading_sync_test.cc` | WaitableEvent（手动/自动复位、跨线程）、Lock+CondVar、Thread、ThreadChecker、SequenceChecker、SimpleThread |
 | `tests/memory_test.cc` | RefCounted/scoped_refptr、WeakPtr、raw_ptr/raw_ref、span、Unsafe/ReadOnly 共享内存 |
-| `tests/crypto_hash_test.cc` | MD5/SHA-1/SHA-256 标准向量（验证 CNG 替身）、base::Hash、RandUint64/RandBytes |
+| `tests/crypto_hash_test.cc` | MD5/SHA-1/SHA-256 标准向量（验证 BoringSSL 包）、base::Hash、RandUint64/RandBytes |
 | `tests/misc_test.cc` | Version、UUID、CommandLine、Environment、SysInfo、StackTrace、NativeLibrary、ObserverList、CheckedNumeric、Pickle、Token、Process、Histogram/FieldTrial、ScopedHandle、Location |
 | `tests/smoke/smoke.cc` | 不依赖 googletest 的冒烟测试（字符串/文件/时间/MD5） |
 
@@ -175,6 +212,10 @@ python tools/gen_config.py
 - 只有 Release 配置；`mode.debug` 规则虽然存在，但 debug 下 `DCHECK` 相关的
   行为未验证。
 - 无 tracing/PartitionAlloc/ICU/Rust，见上面「行为差异」。
+- 首次构建需要网络下载 xmake-repo 包；离线构建要求这些包已在 xmake 包缓存中
+  （`~/.xmake/packages`），或用 `xmake g --pkg_searchdirs` 指向预下载目录。
+- 使用 `/MD`（动态 CRT）而不是 Chromium 官方的 `/MT`，以与 xmake-repo 预编译包一致；
+  运行时需要 VC++ 运行库（本机 System32 已有）。
 - 未包含 `base/test/`（`TestSuite`、`TaskEnvironment` 等）；测试入口在
   `tests/test_main.cc` 中自建等价的最小全局状态。
-- `base.lib` 约 78 MB、`absl.lib` 约 31 MB（含 `/Z7` 调试信息）。
+- `base.lib` 约 71 MB（含 `/Z7` 调试信息），其余依赖为 xmake 包（独立 lib）。

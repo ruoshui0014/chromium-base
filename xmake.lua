@@ -1,10 +1,30 @@
-﻿-- xmake.lua - build file for the standalone Chromium //base
+-- xmake.lua - build file for the standalone Chromium //base
 --
 -- Replaces the GN build of //base (base/BUILD.gn, 5472 lines) with a small
 -- xmake project.  The compile flags are the ones GN emits for
 -- target_os="win" target_cpu="x64" is_official_build=true, minus everything
 -- that only exists for Chromium's own build (LTO/PGO, clang plugins, -Werror,
 -- perfetto, PartitionAlloc, libc++).
+--
+-- Third-party dependencies
+--   Every library //base needs was first looked up in xmake-repo
+--   (`xrepo search <name>` / `xrepo info <name>`); the ones that exist are
+--   consumed from there, pinned to the version Chromium 120 uses when
+--   xmake-repo provides it:
+--
+--     abseil            20230802.1   (LTS release matching Chromium 120's DEPS)
+--     zlib              v1.3.1
+--     double-conversion v3.3.0
+--     gtest             v1.14.0      (tests only; gmock included)
+--     boringssl         2025.11.24
+--
+--   Only libraries that are *not* packaged were vendored:
+--     third_party/modp_b64                (base64)
+--     base/third_party/cityhash           (base::Hash)
+--     base/third_party/cityhash_v103      (base::PersistentHash, hash stability)
+--     base/third_party/superfasthash      (base::Hash(std::string))
+--     base/third_party/nspr               (prtime, Chromium-local copy)
+--     base/third_party/icu/icu_utf.h      (header-only UTF helpers)
 --
 -- Toolchain
 --   clang-cl from Chromium's bundled LLVM is required (//base refuses to build
@@ -14,12 +34,13 @@
 --   Visual Studio environment.
 --
 -- Layout
---   base/        trimmed upstream sources (see tools/extract_from_chromium.py)
---   gen/         the *_buildflags.h headers GN used to generate
+--   base/          trimmed upstream sources (see tools/extract_from_chromium.py)
+--   gen/           the *_buildflags.h headers GN used to generate
 --   build_config/  Chromium's build/build_config.h + build/buildflag.h
---   third_party/ abseil-cpp, googletest, modp_b64, boringssl/zlib shims
---   testing/     Chromium's gtest/gmock forwarding headers
---   tests/       test suite
+--   build/         xmake output directory
+--   shims/         link stubs for the trimmed tracing/PartitionAlloc support
+--   testing/       Chromium's gtest/gmock forwarding headers
+--   tests/         test suite
 --
 -- Usage
 --   powershell -ExecutionPolicy Bypass -File build.ps1        (configure+build+tests)
@@ -33,6 +54,19 @@ set_encodings("utf-8")
 set_toolchains("clang-cl")
 
 add_rules("mode.release", "mode.debug")
+
+-- xmake-repo packages (checked with `xrepo search`/`xrepo info` first).
+--
+-- The CMake based packages (abseil, zlib, double-conversion, boringssl) are
+-- built with the MSVC default runtime (/MD), so the targets below pin
+-- runtimes = "MD" as well.  gtest is built by xmake itself and would otherwise
+-- default to /MT for the clang-cl toolchain, hence the explicit
+-- runtimes config for that package.
+add_requires("abseil 20230802.1")
+add_requires("zlib v1.3.1")
+add_requires("double-conversion v3.3.0")
+add_requires("boringssl 2025.11.24")
+add_requires("gtest v1.14.0", {configs = {gmock = false, runtimes = "MD"}})
 
 -- ---------------------------------------------------------------------------
 -- Compile configuration shared by every target (equivalent of the GN
@@ -83,11 +117,6 @@ local BASE_INCLUDES = {
     -- partition_alloc headers (raw_ptr) and their generated buildflags.
     "base/allocator/partition_allocator/src",
     "gen/base/allocator/partition_allocator/src",
-    -- vendored dependencies
-    "third_party/abseil-cpp",
-    "third_party/boringssl/src/include",
-    "third_party/googletest/src/googletest/include",
-    "third_party/googletest/src/googlemock/include",
 }
 
 -- Flags of //base: they are applied to the library *and* to the tests, so that
@@ -126,57 +155,20 @@ local BASE_SYSLINKS = {
     "winspool", "ws2_32", "wtsapi32",
 }
 
+-- Packages //base compiles against.  gtest is included even though it is a test
+-- framework: base/gtest_prod_util.h (included by base/time/time.h and others)
+-- includes <gtest/gtest_prod.h> just for the FRIEND_TEST_ALL_PREFIXES macro.
+local BASE_PACKAGES = {"abseil", "zlib", "double-conversion", "boringssl", "gtest"}
+
 rule("base_build_config")
     on_load(function (target)
         target:add("defines", BASE_DEFINES)
         target:add("includedirs", BASE_INCLUDES)
         target:add("cxxflags", BASE_CXXFLAGS)
-        target:set("runtimes", "MT")
+        -- xmake-repo packages are built with the default dynamic CRT (/MD);
+        -- the library and its tests must use the same runtime.
+        target:set("runtimes", "MD")
     end)
-
--- ---------------------------------------------------------------------------
--- abseil: //base uses absl containers/strings.  Upstream builds it through
--- third_party/abseil-cpp/BUILD.gn; here every non-test translation unit is
--- compiled, which is what the GN `absl` component does.
--- ---------------------------------------------------------------------------
-target("absl")
-    set_kind("static")
-    add_rules("base_build_config")
-    add_includedirs("third_party/abseil-cpp")
-    add_files("third_party/abseil-cpp/absl/**/*.cc")
-    remove_files(
-        -- tests, benchmarks and standalone helper binaries are not part of the
-        -- abseil library target that Chromium builds.
-        "third_party/abseil-cpp/absl/**/*_test.cc",
-        "third_party/abseil-cpp/absl/**/*_benchmark.cc",
-        "third_party/abseil-cpp/absl/**/*_benchmarks.cc",
-        "third_party/abseil-cpp/absl/**/benchmarks.cc",
-        "third_party/abseil-cpp/absl/**/test/**/*.cc",
-        "third_party/abseil-cpp/absl/base/internal/atomic_hook_test_helper.cc",
-        "third_party/abseil-cpp/absl/base/internal/exception_safety_testing.cc",
-        "third_party/abseil-cpp/absl/hash/internal/print_hash_of.cc",
-        "third_party/abseil-cpp/absl/random/internal/gaussian_distribution_gentables.cc",
-        "third_party/abseil-cpp/absl/random/mocking_bit_gen*.cc"
-    )
-
--- ---------------------------------------------------------------------------
--- googletest / googlemock (tests only)
--- ---------------------------------------------------------------------------
-target("gtest")
-    set_kind("static")
-    add_includedirs(
-        "third_party/googletest/src/googletest/include",
-        "third_party/googletest/src/googletest",
-        "third_party/googletest/src/googlemock/include",
-        "third_party/googletest/src/googlemock"
-    )
-    add_files(
-        "third_party/googletest/src/googletest/src/gtest-all.cc",
-        "third_party/googletest/src/googlemock/src/gmock-all.cc"
-    )
-    add_cxxflags("/utf-8", "/bigobj", "/Zc:twoPhase", "/Zc:sizedDealloc-")
-    set_runtimes("MT")
-    set_default(false)
 
 -- ---------------------------------------------------------------------------
 -- //base itself
@@ -190,16 +182,14 @@ target("base")
     -- directory, so check.cc/logging.cc/values.cc/... would otherwise be
     -- silently dropped.)
     add_files("base/*.cc", "base/**/*.cc")
-    -- Vendored dependency replacements: BoringSSL -> CNG, zlib -> CRC table,
-    -- and the link-time stubs for the trimmed tracing/PartitionAlloc support.
+    -- Libraries that xmake-repo does not provide (see the header comment).
     add_files(
-        "third_party/boringssl/src/shim/crypto_shim.cc",
-        "third_party/zlib/crc32.cc",
         "third_party/modp_b64/modp_b64.cc",
-        "base/third_party/superfasthash/superfasthash.c",
-        "shims/*.cc"
+        "base/third_party/superfasthash/superfasthash.c"
     )
-    add_deps("absl")
+    -- Link stubs for the trimmed tracing/PartitionAlloc support.
+    add_files("shims/*.cc")
+    add_packages(BASE_PACKAGES)
     add_syslinks(BASE_SYSLINKS)
 
 -- ---------------------------------------------------------------------------
@@ -209,7 +199,9 @@ target("base_tests")
     set_kind("binary")
     add_rules("base_build_config")
     add_files("tests/*.cc")
-    add_deps("base", "gtest")
+    add_deps("base")
+    add_packages(BASE_PACKAGES)
+    add_packages("gtest")
     add_syslinks(BASE_SYSLINKS)
     set_default(false)
     set_targetdir("build/tests")
@@ -220,8 +212,11 @@ target("base_smoke")
     add_rules("base_build_config")
     add_files("tests/smoke/smoke.cc")
     add_deps("base")
+    add_packages(BASE_PACKAGES)
     add_syslinks(BASE_SYSLINKS)
     set_default(false)
     set_targetdir("build/tests")
+
+
 
 

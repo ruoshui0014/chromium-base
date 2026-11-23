@@ -10,7 +10,7 @@
 #include <memory>
 #include <type_traits>
 
-#include "third_party/abseil-cpp/absl/container/fixed_array.h"
+#include "absl/container/fixed_array.h"
 
 namespace base {
 

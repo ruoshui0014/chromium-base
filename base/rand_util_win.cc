@@ -15,7 +15,7 @@
 
 #include "base/check.h"
 #include "base/feature_list.h"
-#include "third_party/boringssl/src/include/openssl/rand.h"
+#include <openssl/rand.h>
 
 // Prototype for ProcessPrng.
 // See: https://learn.microsoft.com/en-us/windows/win32/seccng/processprng

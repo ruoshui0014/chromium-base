@@ -8,7 +8,7 @@
 #include <string_view>
 
 #include "base/base_export.h"
-#include "third_party/abseil-cpp/absl/numeric/int128.h"
+#include "absl/numeric/int128.h"
 
 namespace base {
 

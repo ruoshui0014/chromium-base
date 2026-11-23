@@ -25,7 +25,7 @@
 #include "base/win/scoped_process_information.h"
 #include "base/win/scoped_variant.h"
 #include "base/win/startup_information.h"
-#include "third_party/abseil-cpp/absl/cleanup/cleanup.h"
+#include "absl/cleanup/cleanup.h"
 
 namespace base::win {
 

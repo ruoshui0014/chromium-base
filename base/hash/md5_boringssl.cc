@@ -12,7 +12,7 @@
 #include "base/hash/md5.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
-#include "third_party/boringssl/src/include/openssl/md5.h"
+#include <openssl/md5.h>
 
 namespace base {
 void MD5Init(MD5Context* context) {

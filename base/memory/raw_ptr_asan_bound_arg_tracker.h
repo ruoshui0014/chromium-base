@@ -15,7 +15,7 @@
 
 #include "base/base_export.h"
 #include "base/memory/raw_ptr.h"
-#include "third_party/abseil-cpp/absl/container/inlined_vector.h"
+#include "absl/container/inlined_vector.h"
 
 namespace base {
 namespace internal {

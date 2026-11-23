@@ -51,8 +51,8 @@
 #include "base/trace_event/base_tracing.h"
 #include "base/vlog.h"
 #include "build/build_config.h"
-#include "third_party/abseil-cpp/absl/base/internal/raw_logging.h"
-#include "third_party/abseil-cpp/absl/cleanup/cleanup.h"
+#include "absl/base/internal/raw_logging.h"
+#include "absl/cleanup/cleanup.h"
 
 #if !BUILDFLAG(IS_NACL)
 #include "base/auto_reset.h"

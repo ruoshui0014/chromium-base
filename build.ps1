@@ -60,7 +60,10 @@ if ($Clean) {
 }
 
 Write-Host "configuring (release)" -ForegroundColor Cyan
-& xmake f -m release -y
+# --runtimes=MD: the library, the tests and the xmake-repo packages all use the
+# dynamic CRT.  The first configure also downloads and builds the packages
+# (abseil, zlib, double-conversion, boringssl, gtest) if they are not cached.
+& xmake f -m release --runtimes=MD -y
 if ($LASTEXITCODE -ne 0) { throw "xmake configure failed" }
 
 Write-Host "building all targets ($Jobs jobs)" -ForegroundColor Cyan

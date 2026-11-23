@@ -26,7 +26,7 @@
 #include "base/task/thread_pool/tracked_ref.h"
 #include "base/task/thread_pool/worker_thread.h"
 #include "build/build_config.h"
-#include "third_party/abseil-cpp/absl/container/inlined_vector.h"
+#include "absl/container/inlined_vector.h"
 
 #if BUILDFLAG(IS_WIN)
 #include "base/win/scoped_windows_thread_environment.h"

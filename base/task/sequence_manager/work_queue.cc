@@ -13,8 +13,8 @@
 #include "base/task/sequence_manager/task_order.h"
 #include "base/task/sequence_manager/work_queue_sets.h"
 #include "build/build_config.h"
-#include "third_party/abseil-cpp/absl/cleanup/cleanup.h"
-#include "third_party/abseil-cpp/absl/container/inlined_vector.h"
+#include "absl/cleanup/cleanup.h"
+#include "absl/container/inlined_vector.h"
 
 namespace base::sequence_manager::internal {
 

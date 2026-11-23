@@ -12,7 +12,7 @@
 #include "base/compiler_specific.h"
 #include "base/containers/flat_map.h"
 #include "base/memory/raw_ptr_exclusion.h"
-#include "third_party/abseil-cpp/absl/meta/type_traits.h"
+#include "absl/meta/type_traits.h"
 
 namespace base {
 namespace internal {

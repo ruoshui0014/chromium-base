@@ -11,7 +11,7 @@
 #include <memory>
 
 #include "test_trace_processor_export.h"
-#include "third_party/abseil-cpp/absl/status/status.h"
+#include "absl/status/status.h"
 
 namespace perfetto::trace_processor {
 struct Config;

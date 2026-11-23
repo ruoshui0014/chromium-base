@@ -25,7 +25,7 @@
 #include "build/build_config.h"
 
 #if !BUILDFLAG(IS_NACL)
-#include "third_party/boringssl/src/include/openssl/rand.h"
+#include <openssl/rand.h>
 #endif
 
 namespace memory_simulator {

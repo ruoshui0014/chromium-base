@@ -1,9 +1,9 @@
-﻿// Copyright 2024 The Chromium Authors
+// Copyright 2024 The Chromium Authors
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 //
-// Tests for base/hash and base/rand_util.  These also validate the windows CNG
-// based BoringSSL replacement (third_party/boringssl/src/shim) against the
+// Tests for base/hash and base/rand_util.  These also validate the BoringSSL
+// package (xmake-repo `boringssl`, linked via <openssl/...>) against the
 // published MD5/SHA-1/SHA-256 test vectors.
 
 #include <openssl/sha.h>

@@ -5,7 +5,7 @@
 #include "base/metrics/crc32.h"
 
 #if !BUILDFLAG(IS_NACL)
-#include "third_party/zlib/zlib.h"
+#include <zlib.h>
 #endif  // !BUILDFLAG(IS_NACL)
 
 namespace base {

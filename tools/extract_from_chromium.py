@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env python3
+#!/usr/bin/env python3
 """Extract the //base module of a Chromium checkout into this standalone repo.
 
 The Windows/x64 source list is *not* hand written: it is read from the ninja
@@ -57,18 +57,9 @@ DROP_FILES = {
 ADD_FILES = ("trace_event/trace_event_stub.cc",)
 
 # Sources that //base depends on through separate GN targets (hence not present
-# in base.ninja): double_conversion (base::DoubleToString), cityhash (base::Hash),
-# cityhash_v103 (base::PersistentHash), and base/third_party/icu's ICU-free UTF-8
-# helpers.  Their lists come from the corresponding BUILD.gn files.
+# in base.ninja): cityhash (base::Hash), cityhash_v103 (base::PersistentHash),
+# superfasthash (base::Hash(std::string)) and the base_static/win bits.
 EXTRA_SOURCES = (
-    "base/third_party/double_conversion/double-conversion/bignum-dtoa.cc",
-    "base/third_party/double_conversion/double-conversion/bignum.cc",
-    "base/third_party/double_conversion/double-conversion/cached-powers.cc",
-    "base/third_party/double_conversion/double-conversion/double-to-string.cc",
-    "base/third_party/double_conversion/double-conversion/fast-dtoa.cc",
-    "base/third_party/double_conversion/double-conversion/fixed-dtoa.cc",
-    "base/third_party/double_conversion/double-conversion/string-to-double.cc",
-    "base/third_party/double_conversion/double-conversion/strtod.cc",
     "base/third_party/cityhash/city.cc",
     "base/third_party/cityhash_v103/src/city_v103.cc",
     # base::Hash() uses SuperFastHash; it is a C file in its own GN target.
@@ -87,16 +78,45 @@ EXTRA_SOURCES = (
 )
 
 # Third party trees vendored verbatim (relative to <chromium>/third_party).
-# NOTE: googletest is intentionally absent: Chromium's third_party/googletest is
-# only an overlay (BUILD.gn + custom/) while the library itself comes from the
-# DEPS-pinned revision in third_party/googletest/src, which is vendored in this
-# repository and must not be overwritten by an extraction run.
-THIRD_PARTY_TREES = (
-    "abseil-cpp/absl",
-    "abseil-cpp/LICENSE",
-    "abseil-cpp/AUTHORS",
-    "abseil-cpp/README.md",
-    "modp_b64",
+# Everything else that //base needs exists in xmake-repo and is consumed from
+# there (see xmake.lua): abseil, zlib, double-conversion, boringssl, gtest.
+# modp_b64 is not packaged, so it is vendored.
+THIRD_PARTY_TREES = ("modp_b64",)
+
+# Directories that used to be vendored and are now provided by xmake-repo
+# packages; an extraction run removes stale copies.
+REMOVED_TREES = (
+    "third_party/abseil-cpp",
+    "third_party/boringssl",
+    "third_party/googletest",
+    "third_party/zlib",
+    "base/third_party/double_conversion",
+)
+
+# base/ headers whose tree is provided by an xmake-repo package instead.
+HEADER_EXCLUDE_PREFIXES = ("base/third_party/double_conversion/",)
+
+# Chromium's gtest/gmock forwarding headers (testing/...): kept, but rewritten to
+# include the packaged headers.
+TESTING_TREES = ("testing/gtest/include", "testing/gmock/include")
+
+# Chromium prefixes third-party includes with the in-tree path.  When the same
+# library comes from xmake-repo, the plain include name must be used instead.
+INCLUDE_REWRITES = (
+    (re.compile(r'#include "third_party/abseil-cpp/(absl/[^"]+)"'),
+     r'#include "\1"'),
+    (re.compile(r'#include "third_party/boringssl/src/include/(openssl/[^"]+)"'),
+     r'#include <\1>'),
+    (re.compile(r'#include "third_party/zlib/([^"]+)"'), r'#include <\1>'),
+    (re.compile(
+        r'#include "base/third_party/double_conversion/double-conversion/([^"]+)"'),
+     r'#include <double-conversion/\1>'),
+    (re.compile(
+        r'#include "third_party/googletest/src/googletest/include/(gtest/[^"]+)"'),
+     r'#include <\1>'),
+    (re.compile(
+        r'#include "third_party/googletest/src/googlemock/include/(gmock/[^"]+)"'),
+     r'#include <\1>'),
 )
 
 # Chromium's build/ headers that //base includes.  build_config.h/buildflag.h
@@ -155,6 +175,32 @@ def apply_local_patches() -> None:
             raise SystemExit(f"local patch anchor not found in {rel}")
         path.write_text(text.replace(original, patched, 1), encoding="utf-8")
         print(f"patched: {rel}")
+
+
+def rewrite_includes() -> None:
+    """Point in-tree third-party includes at the xmake-repo packages."""
+    changed = 0
+    for root in (REPO / "base", REPO / "testing"):
+        for path in root.rglob("*"):
+            if not path.is_file() or path.suffix not in (".h", ".cc", ".inc"):
+                continue
+            text = path.read_text(encoding="utf-8", errors="replace")
+            new = text
+            for pattern, replacement in INCLUDE_REWRITES:
+                new = pattern.sub(replacement, new)
+            if new != text:
+                path.write_text(new, encoding="utf-8")
+                changed += 1
+    print(f"include rewrites : {changed} files")
+
+
+def remove_stale_trees() -> None:
+    for rel in REMOVED_TREES:
+        path = REPO / rel
+        if path.is_dir():
+            shutil.rmtree(path)
+        elif path.exists():
+            path.unlink()
 
 
 def read_ninja_sources(ninja_path: Path) -> list[str]:
@@ -234,6 +280,8 @@ def main() -> int:
         rel = path.relative_to(chromium)
         if str(rel).startswith(PA_HEADER_ROOT):
             continue  # vendored separately below
+        if str(rel).startswith(HEADER_EXCLUDE_PREFIXES):
+            continue  # provided by the double-conversion package
         copy_file(path, REPO / rel)
         header_count += 1
 
@@ -248,6 +296,7 @@ def main() -> int:
     apply_local_patches()
 
     # ------------------------------------------------------------- third party
+    remove_stale_trees()
     for rel in THIRD_PARTY_TREES:
         src = chromium / "third_party" / rel
         if not src.exists():
@@ -262,6 +311,16 @@ def main() -> int:
             copy_file(src, dst)
         else:
             copy_tree(src, dst)
+
+    # Chromium's gtest/gmock forwarding headers (rewritten to the package).
+    for rel in TESTING_TREES:
+        src = chromium / rel
+        dst = REPO / rel
+        if dst.is_dir():
+            shutil.rmtree(dst)
+        copy_tree(src, dst)
+
+    rewrite_includes()
 
     # --------------------------------------------------------------- manifest
     manifest = REPO / "tools" / "base_sources_win_x64_release.txt"
