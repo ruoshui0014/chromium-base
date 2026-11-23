@@ -49,7 +49,7 @@ end
 -- ---------------------------------------------------------------------------
 -- Tests (not part of the consumable library)
 -- ---------------------------------------------------------------------------
-target("base_tests")
+target("base_tests", function () 
     set_kind("binary")
     add_files("tests/*.cc")
     add_deps("chromium_base")
@@ -57,29 +57,32 @@ target("base_tests")
     set_runtimes("MD")
     set_default(false)
     set_targetdir("build/tests")
+end)
 
 -- A dependency free smoke test that can be run without googletest.
-target("base_smoke")
+target("base_smoke", function () 
     set_kind("binary")
     add_files("tests/smoke/smoke.cc")
     add_deps("chromium_base")
     set_runtimes("MD")
     set_default(false)
     set_targetdir("build/tests")
+end)
 
 -- base::RunLoop task sample (also available as a standalone project in
 -- examples/run_loop).
-target("base_run_loop_demo")
+target("base_run_loop_demo", function () 
     set_kind("binary")
     add_files("examples/run_loop/main.cc")
     add_deps("chromium_base")
     set_runtimes("MD")
     set_default(false)
     set_targetdir("build/tests")
+end)
 
 -- RunLoop + I/O sample: IOCP file read, IOCP socket recv, ThreadPool blocking
 -- read (examples/run_loop/io_main.cc).
-target("base_io_demo")
+target("base_io_demo", function () 
     set_kind("binary")
     add_files("examples/run_loop/io_main.cc")
     add_deps("chromium_base")
@@ -87,9 +90,10 @@ target("base_io_demo")
     add_syslinks("ws2_32")
     set_default(false)
     set_targetdir("build/tests")
+end)
 
 -- Asynchronous file reading with base::FileProxy (examples/async_file).
-target("base_async_file_demo")
+target("base_async_file_demo", function () 
     set_kind("binary")
     add_files("examples/async_file/*.cc")
     add_includedirs(".", {public = true})
@@ -97,17 +101,14 @@ target("base_async_file_demo")
     set_runtimes("MD")
     set_default(false)
     set_targetdir("build/tests")
+end)
 
 -- JSON manipulation with base::Value / base/json (examples/json).
-target("base_json_demo")
+target("base_json_demo", function () 
     set_kind("binary")
     add_files("examples/json/main.cc")
     add_deps("chromium_base")
     set_runtimes("MD")
     set_default(false)
     set_targetdir("build/tests")
-
-
-
-
-
+end)

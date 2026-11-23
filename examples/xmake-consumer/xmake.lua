@@ -23,10 +23,11 @@ add_rules("mode.release", "mode.debug")
 -- The library.  Everything below is inherited through add_deps().
 includes("../../base.lua")
 
-target("consumer")
+target("consumer", function () 
     set_kind("binary")
     add_files("main.cc")
     add_deps("chromium_base")
     -- Must match the runtime the library and the xmake-repo packages use
     -- (the clang-cl toolchain would otherwise default to /MT).
     set_runtimes("MD")
+end)

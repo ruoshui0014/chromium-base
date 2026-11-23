@@ -20,9 +20,10 @@ add_rules("mode.release", "mode.debug")
 -- The library.
 includes("../../base.lua")
 
-target("async_file_demo")
+target("async_file_demo", function () 
     set_kind("binary")
     add_files("main.cc", "async_file_reader.cc")
     add_deps("chromium_base")
     -- Must match the CRT the library and xmake-repo packages use.
     set_runtimes("MD")
+end)

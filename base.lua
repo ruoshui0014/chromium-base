@@ -54,11 +54,11 @@ set_languages("cxx20")
 -- build.ps1 / tools/verify_toolchains.ps1 pass this together with
 -- --toolchain=; consumers that select a toolchain with set_toolchains() must
 -- pass the matching --base_compiler= as well (documented in README).
-option("base_compiler")
+option("base_compiler", function () 
     set_default("clang-cl")
     set_values("clang-cl", "msvc", "mingw")
     set_description("Compiler family used to build chromium_base")
-option_end()
+end)
 
 local configured_toolchain = (get_config("base_compiler") or "clang-cl"):lower()
 local is_gnu = (configured_toolchain == "mingw")
@@ -214,7 +214,7 @@ local GNU_UNSUPPORTED_SOURCES = {
 -- ---------------------------------------------------------------------------
 -- The library target
 -- ---------------------------------------------------------------------------
-target("chromium_base")
+target("chromium_base", function () 
     set_kind("static")
     -- //base is a generic name; the library file is chromium_base.lib so it can
     -- sit next to other projects' libs without clashing.
@@ -274,3 +274,4 @@ target("chromium_base")
     end
     add_packages(BASE_PACKAGES, {public = true})
     add_syslinks(BASE_SYSLINKS, {public = true})
+end)
