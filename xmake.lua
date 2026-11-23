@@ -88,6 +88,16 @@ target("base_io_demo")
     set_default(false)
     set_targetdir("build/tests")
 
+-- Asynchronous file reading with base::FileProxy (examples/async_file).
+target("base_async_file_demo")
+    set_kind("binary")
+    add_files("examples/async_file/*.cc")
+    add_includedirs(".", {public = true})
+    add_deps("chromium_base")
+    set_runtimes("MD")
+    set_default(false)
+    set_targetdir("build/tests")
+
 
 
 
