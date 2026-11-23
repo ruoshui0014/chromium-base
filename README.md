@@ -31,8 +31,8 @@
 | --- | --- | --- | --- |
 | **clang-cl**（默认） | MSVC | `xmake f --toolchain=clang-cl --base_compiler=clang-cl` | ✅ 全部 412 TU + 全部测试通过 |
 | **MSVC** `cl.exe` | MSVC | `xmake f --toolchain=msvc --base_compiler=msvc` | ✅ 全部 412 TU 构建通过（`chromium_base.lib` 归档成功） |
-| **MinGW gcc** | GNU | `xmake f --toolchain=mingw --base_compiler=mingw` | ⚠️ 源码级 409/412（3 个 WinRT TU 见下）；xmake 依赖包受限制 |
-| **MinGW clang** | GNU | 同上，`--cc=clang --cxx=clang++` | ⚠️ 源码级 409/412，同上 |
+| **MinGW gcc** | GNU | `xmake f -p mingw --base_compiler=mingw` | ⚠️ 源码级 409/412（3 个 WinRT TU 见下）；xmake 依赖包受限制 |
+| **MinGW clang** | GNU | 同上 + `--cc=clang --cxx=clang++` | ⚠️ 源码级 409/412，同上 |
 
 源码级验证（`tools/probe_compile.py`，逐编译单元并行编译并汇总错误）：
 
@@ -54,12 +54,22 @@ clang-cl   ok        ok
 msvc       ok        ok
 ```
 
-> **MinGW 的 xmake 构建现状**：`base.lua` 已实现 `--base_compiler=mingw` 分支（GNU 选项、
-> `compat/` 兼容层、排除 3 个 WinRT TU、不依赖 BoringSSL 包），但本机 xmake 的
-> **CMake 包构建**（abseil / zlib / double-conversion）在 MinGW 配置下仍会启动 `cl.exe`，
-> 导致依赖包安装失败（xmake 从已加载的 VS 环境里选到了 MSVC）。这是 xmake 包构建流程的
-> 限制，不是源码问题；绕行方式：先用 g++ 预构建这些包（或 `xmake g --pkg_searchdirs` 指向
-> MinGW 预编译包），再执行 `xmake f --toolchain=mingw --base_compiler=mingw`。
+> **MinGW 的 xmake 构建现状**（两个独立问题，均非本库源码问题）：
+>
+> 1. **平台必须显式设为 mingw**：只给 `--toolchain=mingw` 时 xmake 的 platform 仍是
+>    `windows`，xmake-repo 包的 CMake 构建会选到 `cl.exe`（这也是最初 abseil 安装日志里
+>    出现 `cl: warning D9002` 的原因）。改用
+>    `xmake f -p mingw --toolchain=mingw --base_compiler=mingw` 后，zlib、double-conversion
+>    已能用 gcc 正常安装。
+> 2. **abseil 20230802.1 被 mingw-w64 的 WinRT 头缺陷挡住**：其
+>    `absl/time/internal/cctz/src/time_zone_lookup.cc` 用
+>    `#if (defined(NTDDI_WIN10_NI) && NTDDI_VERSION >= NTDDI_WIN10_NI)` 判断是否启用 WinRT
+>    取时区代码；mingw-w64 的 `sdkddkver.h` 正好定义了 `NTDDI_WIN10_NI`，于是
+>    `#include <roapi.h>` 被打开，最终同样撞上
+>    `windows.foundation.h` 里 `IReference<BYTE>` / `IReference<boolean>` 的重定义。
+>    绕行：为 abseil 打一行 MinGW 补丁（禁用该 WinRT 分支），或先用 g++ 预构建
+>    abseil/gtest 后用 `xmake f --pkg_searchdirs=...` 指向本地包；也可以直接使用
+>    MSVC ABI 工具链（clang-cl / msvc），那里不涉及这些头文件。
 
 一键构建全部工具链：
 

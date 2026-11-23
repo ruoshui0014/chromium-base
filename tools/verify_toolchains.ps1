@@ -69,18 +69,23 @@ foreach ($compiler in $Compilers) {
             $env:PATH = "$GccDir;$env:PATH"
             $toolchain = "mingw"
             $baseCompiler = "mingw"
+            $platform = "mingw"
         }
         "mingw-clang" {
             if (-not $clangPath) { throw "clang not found" }
             $env:PATH = "$GccDir;$clangPath;$env:PATH"
             $toolchain = "mingw"
             $baseCompiler = "mingw"
+            $platform = "mingw"
         }
         default { throw "unknown compiler: $compiler" }
     }
 
+    $platArgs = @()
+    if ($platform) { $platArgs = @("-p", $platform) }
+
     Remove-Item $buildDir -Recurse -Force -ErrorAction SilentlyContinue
-    & xmake f -c -o $buildDir -m release --toolchain=$toolchain --base_compiler=$baseCompiler -y 2>&1 | Out-Null
+    & xmake f -c -o $buildDir @platArgs -m release --toolchain=$toolchain --base_compiler=$baseCompiler -y 2>&1 | Out-Null
     if ($LASTEXITCODE -ne 0) {
         Write-Host "configure FAILED" -ForegroundColor Red
         $results += [pscustomobject]@{ Compiler = $compiler; Configure = "FAILED"; Build = "-" }
