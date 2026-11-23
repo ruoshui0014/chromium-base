@@ -34,12 +34,33 @@ static constexpr int kNopInstructionSize = 4;
 #error "Unsupported architecture"
 #endif
 
+// MSVC cannot mix SEH (__try/__except) with functions that need C++ object
+// unwinding (C2712).  The handlers below only document "this must never be
+// caught", so they are compiled out there.
+#if !defined(__clang__)
+#define BASE_INVALID_ACCESS_TRY
+#define BASE_INVALID_ACCESS_HANDLER
+#else
+#define BASE_INVALID_ACCESS_TRY __try
+#define BASE_INVALID_ACCESS_HANDLER \
+  __except (EXCEPTION_EXECUTE_HANDLER) { NOTREACHED(); }
+#endif
+
 // Function that can be jumped midway into safely.
+#if defined(_MSC_VER) && !defined(__clang__)
+// MSVC x64 has neither inline assembly nor naked functions.  The sled only
+// exists to be jumped into mid-function by TerminateWithControlFlowViolation();
+// a plain body is enough for the indirect call (CFG checks the call itself).
+static int nop_sled() {
+  return 0;
+}
+#else
 __attribute__((naked)) int nop_sled() {
   asm("nop\n"
       "nop\n"
       "ret\n");
 }
+#endif
 
 using FuncType = decltype(&nop_sled);
 
@@ -51,7 +72,7 @@ void IndirectCall(FuncType* func) {
 }  // namespace
 
 void TerminateWithHeapCorruption() {
-  __try {
+  BASE_INVALID_ACCESS_TRY {
     HANDLE heap = ::HeapCreate(0, 0, 0);
     CHECK(heap);
     CHECK(HeapSetInformation(heap, HeapEnableTerminationOnCorruption, nullptr,
@@ -64,10 +85,7 @@ void TerminateWithHeapCorruption() {
 
     HeapFree(heap, 0, addr);
     HeapDestroy(heap);
-  } __except (EXCEPTION_EXECUTE_HANDLER) {
-    // Heap corruption exception should never be caught.
-    NOTREACHED();
-  }
+  } BASE_INVALID_ACCESS_HANDLER
   // Should never reach here.
   abort();
 }
@@ -76,13 +94,10 @@ void TerminateWithControlFlowViolation() {
   // Call into the middle of the NOP sled.
   FuncType func = reinterpret_cast<FuncType>(
       (reinterpret_cast<uintptr_t>(nop_sled)) + kNopInstructionSize);
-  __try {
+  BASE_INVALID_ACCESS_TRY {
     // Generates a STATUS_STACK_BUFFER_OVERRUN exception if CFG triggers.
     IndirectCall(&func);
-  } __except (EXCEPTION_EXECUTE_HANDLER) {
-    // CFG fast fail should never be caught.
-    NOTREACHED();
-  }
+  } BASE_INVALID_ACCESS_HANDLER
   // Should only reach here if CFG is disabled.
   abort();
 }

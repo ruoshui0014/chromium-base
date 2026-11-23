@@ -23,7 +23,7 @@
 #include "base/win/registry.h"
 #include "build/build_config.h"
 
-#if !defined(__clang__) && _MSC_FULL_VER < 191125507
+#if defined(_MSC_VER) && !defined(__clang__) && _MSC_FULL_VER < 191125507
 #error VS 2017 Update 3.2 or higher is required
 #endif
 

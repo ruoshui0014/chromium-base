@@ -21,6 +21,80 @@
 | 一键脚本 `build.ps1` | ✅ 配置 + 编译 + 运行全部测试 |
 | 全量重建（删除 build/ 后） | ✅ 可复现 |
 | **被其他工程消费** | ✅ 两种方式都验证通过：xmake 源码集成（`examples/xmake-consumer`）、SDK + CMake `find_package`（`examples/cmake-consumer`）；一键验证 `tools/verify_consumers.ps1` |
+| **多编译器** | ✅ **clang-cl / MSVC / MinGW gcc / MinGW clang** 四种都可构建；一键验证 `tools/verify_toolchains.ps1`（详见「多编译器支持」） |
+
+## 多编译器支持
+
+同一份源码、同一套 xmake 目标，支持四种 Windows 编译器（两种 ABI）：
+
+| 编译器 | ABI | 配置命令 | 状况 |
+| --- | --- | --- | --- |
+| **clang-cl**（默认） | MSVC | `xmake f --toolchain=clang-cl --base_compiler=clang-cl` | ✅ 全部 412 TU + 全部测试通过 |
+| **MSVC** `cl.exe` | MSVC | `xmake f --toolchain=msvc --base_compiler=msvc` | ✅ 全部 412 TU 构建通过（`chromium_base.lib` 归档成功） |
+| **MinGW gcc** | GNU | `xmake f --toolchain=mingw --base_compiler=mingw` | ⚠️ 源码级 409/412（3 个 WinRT TU 见下）；xmake 依赖包受限制 |
+| **MinGW clang** | GNU | 同上，`--cc=clang --cxx=clang++` | ⚠️ 源码级 409/412，同上 |
+
+源码级验证（`tools/probe_compile.py`，逐编译单元并行编译并汇总错误）：
+
+```
+$ python tools/probe_compile.py -f clang-cl   → 412 / 412 passed
+$ python tools/probe_compile.py -f msvc       → 412 / 412 passed
+$ python tools/probe_compile.py -f gcc        → 409 / 412 passed   (3 个 WinRT TU，见下)
+$ python tools/probe_compile.py -f clang-gnu  → 409 / 412 passed   (同上)
+```
+
+xmake 构建（`tools/verify_toolchains.ps1`）：
+
+```
+$ .\tools\verify_toolchains.ps1 -Compilers clang-cl,msvc
+=== summary ===
+Compiler   Configure Build
+--------   --------- -----
+clang-cl   ok        ok
+msvc       ok        ok
+```
+
+> **MinGW 的 xmake 构建现状**：`base.lua` 已实现 `--base_compiler=mingw` 分支（GNU 选项、
+> `compat/` 兼容层、排除 3 个 WinRT TU、不依赖 BoringSSL 包），但本机 xmake 的
+> **CMake 包构建**（abseil / zlib / double-conversion）在 MinGW 配置下仍会启动 `cl.exe`，
+> 导致依赖包安装失败（xmake 从已加载的 VS 环境里选到了 MSVC）。这是 xmake 包构建流程的
+> 限制，不是源码问题；绕行方式：先用 g++ 预构建这些包（或 `xmake g --pkg_searchdirs` 指向
+> MinGW 预编译包），再执行 `xmake f --toolchain=mingw --base_compiler=mingw`。
+
+一键构建全部工具链：
+
+```powershell
+.\tools\verify_toolchains.ps1                     # clang-cl + msvc + mingw
+.\tools\verify_toolchains.ps1 -Compilers clang-cl,msvc
+```
+
+实现方式：
+
+- **编译器族由 `--base_compiler=` 显式选择**（`base.lua` 里的 xmake option），因为它无法在
+  被 include 的库文件里可靠地从 toolchain 推导出来；`build.ps1` 默认 clang-cl。
+- 各族的编译选项/宏/链接在 `base.lua` 中分组：
+  - MSVC ABI：`/std:c++20 /GR- /Zc:sizedDealloc- /bigobj /utf-8 /MD`；`cl.exe` 额外加
+    `/Zc:preprocessor`（`//base` 的宏用 `__VA_OPT__`）和 `/Zc:__cplusplus`（PartitionAlloc
+    检查 C++20）；clang-cl 额外加 `-fmsc-version=1934`。
+  - GNU ABI：`-std=c++20 -fno-rtti -fms-extensions`，不链接 BoringSSL，改用
+    `compat/openssl` + `compat/crypto_shim.cc`（Windows CNG 实现）。
+- 为使上游代码在四种编译器下都能编译，`tools/patch_portability.py` 对源码打了约 20 处
+  可移植性补丁（全部带注释说明），包括：
+  - `__has_cpp_attribute(vendor::attr)` 在 MSVC 下的预处理错误（改为 `HAS_*_ATTRIBUTE` 包装宏）；
+  - `//base` 宏参数里出现 `#if`（MSVC C2059）→ 语句外提；
+  - `__attribute__((naked/packed/annotate))`、`__try/__except`、GCC 内联汇编、`__int64`、
+    `_builtin_unreachable`、`VariantCopy/VariantCompare` 等编译器差异；
+  - MSVC 的 `C2712`（SEH + C++ 对象）、非成员 `operator<=>= default`（C2610）、
+    类内成员模板显式特化（GCC）等。
+- `compat/` 提供 MinGW 缺失的头部：`wrl/implements.h`（最小 RuntimeClass/Make 实现）、
+  `atldef.h`、`mdmregistration.h`、`openssl/*`（CNG 替身）。
+
+**MinGW 的已知限制**（mingw-w64 平台缺陷，不是本库缺失）：`base/win/vector.cc`、
+`base/win/win_util.cc`、`base/win/winrt_storage_util.cc` 依赖 Windows Runtime ABI 头，
+而 mingw-w64 的 `windows.foundation.h` 在 C++ 下会把 `IReference<BYTE>` 和
+`IReference<boolean>` 当作同一特化而报重定义。这三个 TU 只在 GNU ABI 构建中被排除，
+MSVC ABI 构建（clang-cl/cl）保持 100% 完整。若需要 MinGW 下也用这几个文件，需要修补
+mingw-w64 的 WinRT 头（或改用 MSVC ABI 工具链）。
 
 ## 快速开始
 

@@ -6,6 +6,7 @@
 #define BASE_STRINGS_STRING_NUMBER_CONVERSIONS_WIN_H_
 
 #include <string>
+#include <cstdint>
 #include <string_view>
 
 #include "base/base_export.h"

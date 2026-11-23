@@ -7,9 +7,10 @@
 
 #include "build/build_config.h"
 
-#if defined(COMPILER_MSVC) && !defined(__clang__)
-#error "Only clang-cl is supported on Windows, see https://crbug.com/988071"
-#endif
+// This standalone build also supports MSVC and MinGW (see README.md).
+// Upstream Chromium only supports clang-cl; the code below and the rest of
+// //base were made compiler-agnostic for this repository, so the original
+// #error is intentionally disabled.
 
 // A wrapper around `__has_attribute()`, which is similar to the C++20-standard
 // `__has_cpp_attribute()`, but tests for support for `__attribute__(())`s.
@@ -44,6 +45,22 @@
 #define HAS_FEATURE(FEATURE) 0
 #endif
 
+// Chromium probes vendor-namespaced attributes with __has_cpp_attribute().
+// Clang and GCC answer unknown attributes with 0, but MSVC's preprocessor
+// rejects an unknown attribute namespace outright (C2278), so the vendor probes
+// are hidden behind these wrappers.
+#if defined(_MSC_VER) && !defined(__clang__)
+#define HAS_CLANG_ATTRIBUTE(x) 0
+#define HAS_GNU_ATTRIBUTE(x) 0
+#define HAS_GSL_ATTRIBUTE(x) 0
+#define HAS_MSVC_ATTRIBUTE(x) __has_cpp_attribute(msvc::x)
+#else
+#define HAS_CLANG_ATTRIBUTE(x) __has_cpp_attribute(clang::x)
+#define HAS_GNU_ATTRIBUTE(x) __has_cpp_attribute(gnu::x)
+#define HAS_GSL_ATTRIBUTE(x) __has_cpp_attribute(gsl::x)
+#define HAS_MSVC_ATTRIBUTE(x) __has_cpp_attribute(msvc::x)
+#endif
+
 // Annotates a function indicating it should not be inlined.
 //
 // You may also want `NOOPT` if your goal is to preserve a function call even
@@ -59,11 +76,11 @@
 //     // This body will not be inlined into callers.
 //   }
 // ```
-#if __has_cpp_attribute(clang::noinline)
+#if HAS_CLANG_ATTRIBUTE(noinline)
 #define NOINLINE [[clang::noinline]]
-#elif __has_cpp_attribute(gnu::noinline)
+#elif HAS_GNU_ATTRIBUTE(noinline)
 #define NOINLINE [[gnu::noinline]]
-#elif __has_cpp_attribute(msvc::noinline)
+#elif HAS_MSVC_ATTRIBUTE(noinline)
 #define NOINLINE [[msvc::noinline]]
 #else
 #define NOINLINE
@@ -81,7 +98,7 @@
 //      NOINLINE_CALL DoSomething();
 //   }
 // ```
-#if __has_cpp_attribute(clang::noinline)
+#if HAS_CLANG_ATTRIBUTE(noinline)
 #define NOINLINE_CALL [[clang::noinline]]
 #else
 #define NOINLINE_CALL
@@ -99,9 +116,9 @@
 //     // This body will not be optimized.
 //   }
 // ```
-#if __has_cpp_attribute(clang::optnone)
+#if HAS_CLANG_ATTRIBUTE(optnone)
 #define NOOPT [[clang::optnone]]
-#elif __has_cpp_attribute(gnu::optimize)
+#elif HAS_GNU_ATTRIBUTE(optimize)
 #define NOOPT [[gnu::optimize(0)]]
 #else
 #define NOOPT
@@ -122,9 +139,9 @@
 // Since `ALWAYS_INLINE` is performance-oriented but can hamper debugging,
 // ignore it in debug mode.
 #if defined(NDEBUG)
-#if __has_cpp_attribute(clang::always_inline)
+#if HAS_CLANG_ATTRIBUTE(always_inline)
 #define ALWAYS_INLINE [[clang::always_inline]] inline
-#elif __has_cpp_attribute(gnu::always_inline)
+#elif HAS_GNU_ATTRIBUTE(always_inline)
 #define ALWAYS_INLINE [[gnu::always_inline]] inline
 #elif defined(COMPILER_MSVC)
 #define ALWAYS_INLINE __forceinline
@@ -150,7 +167,7 @@
 // Since `ALWAYS_INLINE_CALL` is performance-oriented but can hamper debugging,
 // ignore it in debug mode.
 #if defined(NDEBUG)
-#if __has_cpp_attribute(clang::always_inline)
+#if HAS_CLANG_ATTRIBUTE(always_inline)
 #define ALWAYS_INLINE_CALL [[clang::always_inline]]
 #endif
 #endif
@@ -175,7 +192,7 @@
 //   // Calls to this function will not be tail calls.
 //   NOT_TAIL_CALLED void Func();
 // ```
-#if __has_cpp_attribute(clang::not_tail_called)
+#if HAS_CLANG_ATTRIBUTE(not_tail_called)
 #define NOT_TAIL_CALLED [[clang::not_tail_called]]
 #else
 #define NOT_TAIL_CALLED
@@ -198,7 +215,7 @@
 //     MUSTTAIL return Func1(d + 1);  // `Func1()` will be tail-called.
 //   }
 // ```
-#if __has_cpp_attribute(clang::musttail)
+#if HAS_CLANG_ATTRIBUTE(musttail)
 #define MUSTTAIL [[clang::musttail]]
 #else
 #define MUSTTAIL
@@ -226,7 +243,7 @@
 // https://devblogs.microsoft.com/cppblog/msvc-cpp20-and-the-std-cpp20-switch/#msvc-extensions-and-abi),
 // and clang-cl matches it for ABI compatibility reasons. We need to prefer
 // [[msvc::no_unique_address]] when available if we actually want any effect.
-#if __has_cpp_attribute(msvc::no_unique_address)
+#if HAS_MSVC_ATTRIBUTE(no_unique_address)
 #define NO_UNIQUE_ADDRESS [[msvc::no_unique_address]]
 #elif __has_cpp_attribute(no_unique_address)
 #define NO_UNIQUE_ADDRESS [[no_unique_address]]
@@ -257,7 +274,7 @@
 //     Print("%s", 1);
 //   }
 // ```
-#if __has_cpp_attribute(gnu::format)
+#if HAS_GNU_ATTRIBUTE(format)
 #define PRINTF_FORMAT(format_param, dots_param) \
   [[gnu::format(printf, format_param, dots_param)]]
 #else
@@ -276,7 +293,7 @@
 //     // CFI indirect call checks will not be performed in this body.
 //   }
 // ```
-#if __has_cpp_attribute(clang::no_sanitize)
+#if HAS_CLANG_ATTRIBUTE(no_sanitize)
 #define NO_SANITIZE(sanitizer) [[clang::no_sanitize(sanitizer)]]
 #else
 #define NO_SANITIZE(sanitizer)
@@ -444,9 +461,9 @@
 //   // any particular pattern.
 //   STACK_UNINITIALIZED int i;
 // ```
-#if __has_cpp_attribute(clang::uninitialized)
+#if HAS_CLANG_ATTRIBUTE(uninitialized)
 #define STACK_UNINITIALIZED [[clang::uninitialized]]
-#elif __has_cpp_attribute(gnu::uninitialized)
+#elif HAS_GNU_ATTRIBUTE(uninitialized)
 #define STACK_UNINITIALIZED [[gnu::uninitialized]]
 #else
 #define STACK_UNINITIALIZED
@@ -470,9 +487,9 @@
 //     // Stack canary checks will not be performed in this body.
 //   }
 // ```
-#if __has_cpp_attribute(gnu::no_stack_protector)
+#if HAS_GNU_ATTRIBUTE(no_stack_protector)
 #define NO_STACK_PROTECTOR [[gnu::no_stack_protector]]
-#elif __has_cpp_attribute(gnu::optimize)
+#elif HAS_GNU_ATTRIBUTE(optimize)
 #define NO_STACK_PROTECTOR [[gnu::optimize("-fno-stack-protector")]]
 #else
 #define NO_STACK_PROTECTOR
@@ -541,7 +558,7 @@ inline constexpr bool AnalyzerAssumeTrue(bool arg) {
 //     // No calls in this block will be merged.
 //   }
 // ```
-#if __has_cpp_attribute(clang::nomerge)
+#if HAS_CLANG_ATTRIBUTE(nomerge)
 #define NOMERGE [[clang::nomerge]]
 #else
 #define NOMERGE
@@ -574,7 +591,7 @@ inline constexpr bool AnalyzerAssumeTrue(bool arg) {
 //   // `S`'s nontrivial destructor.
 //   struct TRIVIAL_ABI S { ~S(); }
 // ```
-#if __has_cpp_attribute(clang::trivial_abi)
+#if HAS_CLANG_ATTRIBUTE(trivial_abi)
 #define TRIVIAL_ABI [[clang::trivial_abi]]
 #else
 #define TRIVIAL_ABI
@@ -622,7 +639,7 @@ inline constexpr bool AnalyzerAssumeTrue(bool arg) {
 //     Func1(s1);
 //   }
 // ```
-#if __has_cpp_attribute(clang::reinitializes)
+#if HAS_CLANG_ATTRIBUTE(reinitializes)
 #define REINITIALIZES_AFTER_MOVE [[clang::reinitializes]]
 #else
 #define REINITIALIZES_AFTER_MOVE
@@ -645,7 +662,7 @@ inline constexpr bool AnalyzerAssumeTrue(bool arg) {
 //   // types annotated as `GSL_POINTER`.
 //   struct GSL_OWNER S;
 // ```
-#if __has_cpp_attribute(gsl::Owner)
+#if HAS_GSL_ATTRIBUTE(Owner)
 #define GSL_OWNER [[gsl::Owner]]
 #else
 #define GSL_OWNER
@@ -672,7 +689,7 @@ inline constexpr bool AnalyzerAssumeTrue(bool arg) {
 //    return S(T());
 //  }
 // ```
-#if __has_cpp_attribute(gsl::Pointer)
+#if HAS_GSL_ATTRIBUTE(Pointer)
 #define GSL_POINTER [[gsl::Pointer]]
 #else
 #define GSL_POINTER
@@ -695,7 +712,7 @@ inline constexpr bool AnalyzerAssumeTrue(bool arg) {
 //   struct LOGICALLY_CONST T {};
 //   T kConstT;                      // OK
 // ```
-#if __has_cpp_attribute(gnu::abi_tag)
+#if HAS_GNU_ATTRIBUTE(abi_tag)
 #define LOGICALLY_CONST [[gnu::abi_tag("logically_const")]]
 #else
 #define LOGICALLY_CONST
@@ -726,7 +743,7 @@ inline constexpr bool AnalyzerAssumeTrue(bool arg) {
 //
 // Also disable for Win ARM64 due to as-yet-uninvestigated crashes.
 // TODO(crbug.com/42204008): Investigate, fix, and re-enable.
-#if __has_cpp_attribute(clang::preserve_most) &&             \
+#if HAS_CLANG_ATTRIBUTE(preserve_most) &&             \
     (defined(ARCH_CPU_ARM64) || defined(ARCH_CPU_X86_64)) && \
     !defined(COMPONENT_BUILD) &&                             \
     !(BUILDFLAG(IS_WIN) && defined(ARCH_CPU_ARM64))
@@ -765,7 +782,7 @@ inline constexpr bool AnalyzerAssumeTrue(bool arg) {
 //     return S(p).Get();
 //   }
 // ```
-#if __has_cpp_attribute(clang::lifetimebound)
+#if HAS_CLANG_ATTRIBUTE(lifetimebound)
 #define LIFETIME_BOUND [[clang::lifetimebound]]
 #else
 #define LIFETIME_BOUND
@@ -812,7 +829,7 @@ inline constexpr bool AnalyzerAssumeTrue(bool arg) {
 //   // but allows other object files to override.
 //   WEAK_SYMBOL void Func2() { ... }
 // ```
-#if __has_cpp_attribute(gnu::weak)
+#if HAS_GNU_ATTRIBUTE(weak)
 #define WEAK_SYMBOL [[gnu::weak]]
 #else
 #define WEAK_SYMBOL
@@ -831,7 +848,7 @@ inline constexpr bool AnalyzerAssumeTrue(bool arg) {
 //     // Function calls in this body will not be tail calls.
 //   }
 // ```
-#if __has_cpp_attribute(clang::disable_tail_calls)
+#if HAS_CLANG_ATTRIBUTE(disable_tail_calls)
 #define DISABLE_TAIL_CALLS [[clang::disable_tail_calls]]
 #else
 #define DISABLE_TAIL_CALLS
@@ -862,7 +879,7 @@ inline constexpr bool AnalyzerAssumeTrue(bool arg) {
 //     PACKED_OBJ int32_t d;  // Alignment 1, offset 9 (0 bytes padding), size 4
 //   };  // Overall alignment 4, 3 bytes trailing padding, overall size 16
 // ```
-#if __has_cpp_attribute(gnu::packed)
+#if HAS_GNU_ATTRIBUTE(packed)
 #define PACKED_OBJ [[gnu::packed]]
 #else
 #define PACKED_OBJ
@@ -884,7 +901,7 @@ inline constexpr bool AnalyzerAssumeTrue(bool arg) {
 //   // The following function will never return `nullptr`.
 //   RETURNS_NONNULL int* Func();
 // ```
-#if __has_cpp_attribute(gnu::returns_nonnull)
+#if HAS_GNU_ATTRIBUTE(returns_nonnull)
 #define RETURNS_NONNULL [[gnu::returns_nonnull]]
 #else
 #define RETURNS_NONNULL
@@ -914,7 +931,7 @@ inline constexpr bool AnalyzerAssumeTrue(bool arg) {
 //   // from earlier calls, assuming the args match.
 //   CONST_FUNCTION int Func(int);
 // ```
-#if __has_cpp_attribute(gnu::const)
+#if HAS_GNU_ATTRIBUTE(const)
 #define CONST_FUNCTION [[gnu::const]]
 #else
 #define CONST_FUNCTION
@@ -943,7 +960,7 @@ inline constexpr bool AnalyzerAssumeTrue(bool arg) {
 //   // subexpression (CSE) optimization.
 //   PURE_FUNCTION int Func(int);
 // ```
-#if __has_cpp_attribute(gnu::pure)
+#if HAS_GNU_ATTRIBUTE(pure)
 #define PURE_FUNCTION [[gnu::pure]]
 #else
 #define PURE_FUNCTION
@@ -988,7 +1005,7 @@ inline constexpr bool AnalyzerAssumeTrue(bool arg) {
 //     UNSAFE_BUFFER_USAGE int* p;
 //   };
 // ```
-#if __has_cpp_attribute(clang::unsafe_buffer_usage)
+#if HAS_CLANG_ATTRIBUTE(unsafe_buffer_usage)
 #define UNSAFE_BUFFER_USAGE [[clang::unsafe_buffer_usage]]
 #else
 #define UNSAFE_BUFFER_USAGE

@@ -58,6 +58,16 @@ std::optional<CpuThroughputEstimationResult> EstimateCpuThroughput() {
   base::ElapsedThreadTimer thread_timer;
   const int kAmountOfIterations = 50000;
   const int kAmountOfInstructions = 10;
+#if defined(_MSC_VER) && !defined(__clang__)
+  // MSVC has no GCC-style inline asm; a volatile dependency chain produces the
+  // same shape of work (ten dependent adds per iteration).
+  volatile int eax = 0;
+  for (int i = 0; i < kAmountOfIterations; ++i) {
+    for (int j = 0; j < kAmountOfInstructions; ++j) {
+      eax = eax + eax;
+    }
+  }
+#else
   for (int i = 0; i < kAmountOfIterations; ++i) {
     __asm__ __volatile__(
         "addl  %%eax, %%eax\n"
@@ -74,6 +84,7 @@ std::optional<CpuThroughputEstimationResult> EstimateCpuThroughput() {
         :
         : "eax");
   }
+#endif
 
   const base::TimeDelta elapsed_thread_time = thread_timer.Elapsed();
   const base::TimeDelta elapsed = timer.Elapsed();

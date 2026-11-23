@@ -22,7 +22,7 @@ namespace win {
 // expected behavior for this function is to not return, instead of returning
 // EXCEPTION_EXECUTE_HANDLER or similar, given that in general we are not
 // prepared to handle exceptions.
-using WinProcExceptionFilter = int __cdecl (*)(EXCEPTION_POINTERS* info);
+using WinProcExceptionFilter = int(__cdecl*)(EXCEPTION_POINTERS* info);
 
 // Sets the filter to deal with exceptions inside a WindowProc. Returns the old
 // exception filter, if any.
@@ -70,10 +70,14 @@ template <WNDPROC proc>
 LRESULT CALLBACK
 WrappedWindowProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
   LRESULT rv = 0;
+#if defined(_MSC_VER) || defined(__clang__)
   __try {
     rv = proc(hwnd, message, wparam, lparam);
   } __except (CallExceptionFilter(GetExceptionInformation())) {
   }
+#else
+  rv = proc(hwnd, message, wparam, lparam);
+#endif
   return rv;
 }
 

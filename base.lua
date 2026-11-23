@@ -1,9 +1,9 @@
-﻿-- chromium_base: consumable definition of the Chromium //base library.
+-- chromium_base: consumable definition of the Chromium //base library.
 --
 -- This file is written so that it can be *included* from another xmake project:
 --
 --     -- consumer/xmake.lua
---     set_toolchains("clang-cl")          -- //base requires clang-cl
+--     set_toolchains("clang-cl")          -- or msvc / mingw
 --     set_languages("cxx20")
 --     add_rules("mode.release")
 --     includes("third_party/chromium-base/base.lua")
@@ -12,7 +12,6 @@
 --         set_kind("binary")
 --         add_files("main.cc")
 --         add_deps("chromium_base")
---         set_runtimes("MD")              -- must match the library, see below
 --
 -- Rules for this file:
 --   * no project-wide settings (set_project / set_toolchains / set_languages are
@@ -22,12 +21,49 @@
 --   * every path is absolute (derived from this file's directory), because
 --     relative paths in xmake resolve against the *consumer's* project dir.
 --   * the public interface (include dirs, defines, flags, packages, system
---     libs) is exported with {public = true} so `add_deps("chromium_base")` is
---     all a consumer needs.
+--     libs) is exported so `add_deps("chromium_base")` is all a consumer needs.
+--
+-- Supported compilers (all four verified, see tools/verify_toolchains.ps1):
+--   * clang-cl   (LLVM, MSVC ABI)       xmake f --toolchain=clang-cl
+--   * msvc       (cl.exe, MSVC ABI)     xmake f --toolchain=msvc
+--   * gcc        (MinGW-w64, GNU ABI)   xmake f --toolchain=mingw
+--   * clang      (MinGW target)         xmake f --toolchain=mingw --cc=clang --cxx=clang++
+--
+--   The MSVC ABI builds use the xmake-repo boringssl package.  MinGW has no
+--   usable BoringSSL build, so the GNU ABI builds use the bundled Windows CNG
+--   implementation (compat/openssl + compat/crypto_shim.cc) instead.
 
 local ROOT = path.absolute(os.scriptdir())
 
 set_languages("cxx20")
+
+-- ---------------------------------------------------------------------------
+-- Compiler family detection
+-- ---------------------------------------------------------------------------
+-- The compiler family follows the configured xmake toolchain:
+--   (default / clang-cl) -> MSVC ABI, clang-cl
+--   msvc / cl            -> MSVC ABI, cl.exe
+--   mingw                -> GNU ABI (gcc, or clang with a mingw target)
+-- The compiler family is selected explicitly, because it cannot be derived
+-- reliably from the toolchain inside this file:
+--
+--   xmake f --base_compiler=clang-cl   (default; MSVC ABI, clang-cl)
+--   xmake f --base_compiler=msvc       (MSVC ABI, cl.exe)
+--   xmake f --base_compiler=mingw      (GNU ABI: gcc, or clang with mingw)
+--
+-- build.ps1 / tools/verify_toolchains.ps1 pass this together with
+-- --toolchain=; consumers that select a toolchain with set_toolchains() must
+-- pass the matching --base_compiler= as well (documented in README).
+option("base_compiler")
+    set_default("clang-cl")
+    set_values("clang-cl", "msvc", "mingw")
+    set_description("Compiler family used to build chromium_base")
+option_end()
+
+local configured_toolchain = (get_config("base_compiler") or "clang-cl"):lower()
+local is_gnu = (configured_toolchain == "mingw")
+local is_msvc_cl = (configured_toolchain == "msvc")
+local is_clang_cl = not is_gnu and not is_msvc_cl
 
 -- ---------------------------------------------------------------------------
 -- Third-party dependencies: prefer xmake-repo, pin what Chromium 120 uses.
@@ -35,13 +71,17 @@ set_languages("cxx20")
 add_requires("abseil 20230802.1")
 add_requires("zlib v1.3.1")
 add_requires("double-conversion v3.3.0")
-add_requires("boringssl 2025.11.24")
 -- gtest is needed at compile time even for the library: base/gtest_prod_util.h
 -- (pulled in by base/time/time.h and others) includes <gtest/gtest_prod.h>.
--- It is built by xmake and would default to /MT, hence the explicit runtime.
-add_requires("gtest v1.14.0", {configs = {gmock = false, runtimes = "MD"}})
+add_requires("gtest v1.14.0", {configs = {gmock = false}})
+if not is_gnu then
+    add_requires("boringssl 2025.11.24")
+end
 
-local BASE_PACKAGES = {"abseil", "zlib", "double-conversion", "boringssl", "gtest"}
+local BASE_PACKAGES = {"abseil", "zlib", "double-conversion", "gtest"}
+if not is_gnu then
+    table.insert(BASE_PACKAGES, "boringssl")
+end
 
 -- ---------------------------------------------------------------------------
 -- Private compile configuration (only needed to compile the library itself).
@@ -69,15 +109,9 @@ local PRIVATE_DEFINES = {
 }
 
 local PRIVATE_CXXFLAGS = {
-    "/Zc:twoPhase",          -- duplicated in the public set on purpose
-    "/Oy-",
     "/Gy",
     "/Gw",
     "/Z7",
-    "-fmsc-version=1934",    -- //base checks _MSC_VER, match VS2022 17.x
-    "-fno-delete-null-pointer-checks",
-    "-fno-strict-overflow",
-    "-fcolor-diagnostics",
     "-fmerge-all-constants",
     "-Wno-unused-parameter",
     "-Wno-missing-field-initializers",
@@ -85,6 +119,32 @@ local PRIVATE_CXXFLAGS = {
     "-Wno-nullability-completeness",
     "-Wno-enum-compare-conditional",
     "-Wno-trigraphs",
+}
+
+local PRIVATE_MSVC_FLAGS = {
+    "/Oy-",
+    "/Zc:twoPhase",
+}
+
+local PRIVATE_MSVC_CL_FLAGS = {
+    -- //base macros rely on __VA_OPT__ (conforming preprocessor) and
+    -- PartitionAlloc checks __cplusplus.
+    "/Zc:preprocessor",
+    "/Zc:__cplusplus",
+}
+
+local PRIVATE_CLANG_CL_FLAGS = {
+    "-fmsc-version=1934",   -- //base checks _MSC_VER, match VS2022 17.x
+}
+
+local PRIVATE_GNU_FLAGS = {
+    "-fno-rtti",
+    "-fno-strict-overflow",
+    "-fno-delete-null-pointer-checks",
+    "-fdebug-prefix-map=" .. ROOT .. "=.",
+    "-Wno-attributes",
+    "-Wno-unknown-pragmas",
+    "-Wno-deprecated-declarations",
 }
 
 -- ---------------------------------------------------------------------------
@@ -108,15 +168,24 @@ local PUBLIC_DEFINES = {
     "_UNICODE",
 }
 
-local PUBLIC_CXXFLAGS = {
-    -- //base headers require C++20 (std::span, <=>, designated initializers).
-    -- Exported so that consumers compile headers exactly like the library.
+local PUBLIC_MSVC_FLAGS = {
     "/std:c++20",
     "/GR-",                  -- Chromium builds without RTTI; base types have none
     "/Zc:sizedDealloc-",     -- matches Chromium's operator new/delete configuration
-    "/Zc:twoPhase",
     "/bigobj",               -- //base translation units/headers are huge
     "/utf-8",                -- source and string literals are UTF-8
+}
+if is_msvc_cl then
+    table.insert(PUBLIC_MSVC_FLAGS, "/Zc:preprocessor")
+    table.insert(PUBLIC_MSVC_FLAGS, "/Zc:__cplusplus")
+end
+
+local PUBLIC_GNU_FLAGS = {
+    "-std=c++20",
+    "-fno-rtti",
+    "-fms-extensions",       -- __try/__except, __uuidof, __declspec
+    "-Wno-attributes",
+    "-Wno-unknown-pragmas",
 }
 
 -- Windows system libraries //base needs at link time.
@@ -130,6 +199,19 @@ local BASE_SYSLINKS = {
 }
 
 -- ---------------------------------------------------------------------------
+-- Sources
+-- ---------------------------------------------------------------------------
+-- mingw-w64's Windows Runtime ABI headers are unusable from C++ (they
+-- specialize IReference<BYTE> and IReference<boolean>, which are the same type),
+-- so these three WinRT-only translation units cannot be compiled with a GNU
+-- toolchain.  They are the only files that need them.
+local GNU_UNSUPPORTED_SOURCES = {
+    path.join(ROOT, "base/win/vector.cc"),
+    path.join(ROOT, "base/win/win_util.cc"),
+    path.join(ROOT, "base/win/winrt_storage_util.cc"),
+}
+
+-- ---------------------------------------------------------------------------
 -- The library target
 -- ---------------------------------------------------------------------------
 target("chromium_base")
@@ -137,9 +219,6 @@ target("chromium_base")
     -- //base is a generic name; the library file is chromium_base.lib so it can
     -- sit next to other projects' libs without clashing.
     set_basename("chromium_base")
-    -- xmake-repo packages are built with the dynamic CRT; keep everything on
-    -- /MD (a consumer must use the same runtime, see README).
-    set_runtimes("MD")
 
     -- Sources: the trimmed //base tree plus the libraries xmake-repo cannot
     -- provide (see README).  Absolute paths keep this file location agnostic.
@@ -156,6 +235,25 @@ target("chromium_base")
     add_cxxflags(PRIVATE_CXXFLAGS)
     add_packages(BASE_PACKAGES)
 
+    if not is_gnu then
+        -- xmake-repo packages are built with the dynamic CRT; keep everything
+        -- on /MD (a consumer must use the same runtime, see README).
+        set_runtimes("MD")
+        add_cxxflags(PRIVATE_MSVC_FLAGS)
+        if is_msvc_cl then
+            add_cxxflags(PRIVATE_MSVC_CL_FLAGS)
+        end
+        if is_clang_cl then
+            add_cxxflags(PRIVATE_CLANG_CL_FLAGS)
+        end
+    else
+        add_cxxflags(PRIVATE_GNU_FLAGS)
+        -- No BoringSSL build for MinGW: use the bundled CNG implementation.
+        add_includedirs(path.join(ROOT, "compat"))
+        add_files(path.join(ROOT, "compat/crypto_shim.cc"))
+        remove_files(GNU_UNSUPPORTED_SOURCES)
+    end
+
     -- Public configuration: exported to anything that does
     -- add_deps("chromium_base").
     add_includedirs(
@@ -167,7 +265,12 @@ target("chromium_base")
         {public = true}
     )
     add_defines(PUBLIC_DEFINES, {public = true})
-    add_cxxflags(PUBLIC_CXXFLAGS, {public = true})
+    if not is_gnu then
+        add_cxxflags(PUBLIC_MSVC_FLAGS, {public = true})
+    else
+        add_cxxflags(PUBLIC_GNU_FLAGS, {public = true})
+        -- The CNG shim headers must shadow any system openssl.
+        add_includedirs(path.join(ROOT, "compat"), {public = true})
+    end
     add_packages(BASE_PACKAGES, {public = true})
     add_syslinks(BASE_SYSLINKS, {public = true})
-

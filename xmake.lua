@@ -1,4 +1,4 @@
-﻿-- xmake.lua - project file for the standalone Chromium //base
+-- xmake.lua - project file for the standalone Chromium //base
 --
 -- The library itself is defined in base.lua, which is written to be included by
 -- *other* xmake projects as well (see "鐞氼偄鍙炬禒鏍€嶉惄顔诲▏閻? in README.md).  This file
@@ -28,12 +28,23 @@ set_version("120.0.6099.299")
 set_xmakever("2.9.0")
 set_encodings("utf-8")
 set_languages("cxx20")
-set_toolchains("clang-cl")
 
 add_rules("mode.release", "mode.debug")
 
--- Defines target("chromium_base") and its dependencies.
+-- Defines the `base_compiler` option, target("chromium_base") and its
+-- dependencies.
 includes("base.lua")
+
+-- Toolchain follows --base_compiler (which base.lua also reads); clang-cl is
+-- the default because //base requires it on Windows.
+local base_compiler = (get_config("base_compiler") or "clang-cl"):lower()
+if base_compiler == "msvc" then
+    set_toolchains("msvc")
+elseif base_compiler == "mingw" then
+    set_toolchains("mingw")
+else
+    set_toolchains("clang-cl")
+end
 
 -- ---------------------------------------------------------------------------
 -- Tests (not part of the consumable library)

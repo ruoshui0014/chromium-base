@@ -1081,24 +1081,37 @@ bool ListValue::contains(double val) const {
   return contains(val, &Value::is_double, &Value::GetDouble);
 }
 
+// The getters below have const and non-const overloads, so the member
+// function pointer must be resolved explicitly (MSVC cannot deduce R from an
+// overload set).
 bool ListValue::contains(std::string_view val) const {
-  return contains(val, &Value::is_string, &Value::GetString);
+  return contains(val, &Value::is_string,
+                  static_cast<const std::string& (Value::*)() const>(
+                      &Value::GetString));
 }
 
 bool ListValue::contains(const char* val) const {
-  return contains(std::string_view(val), &Value::is_string, &Value::GetString);
+  return contains(
+      std::string_view(val), &Value::is_string,
+      static_cast<const std::string& (Value::*)() const>(&Value::GetString));
 }
 
 bool ListValue::contains(const BlobStorage& val) const {
-  return contains(val, &Value::is_blob, &Value::GetBlob);
+  return contains(val, &Value::is_blob,
+                  static_cast<const BlobStorage& (Value::*)() const>(
+                      &Value::GetBlob));
 }
 
 bool ListValue::contains(const DictValue& val) const {
-  return contains(val, &Value::is_dict, &Value::GetDict);
+  return contains(val, &Value::is_dict,
+                  static_cast<const Value::Dict& (Value::*)() const>(
+                      &Value::GetDict));
 }
 
 bool ListValue::contains(const ListValue& val) const {
-  return contains(val, &Value::is_list, &Value::GetList);
+  return contains(val, &Value::is_list,
+                  static_cast<const Value::List& (Value::*)() const>(
+                      &Value::GetList));
 }
 
 void ListValue::clear() {
@@ -1295,8 +1308,18 @@ ListValue::ListValue(const std::vector<Value>& storage) {
 
 // This can't be declared in the header because of a circular dependency between
 // ListValue::operator<=> and Value::operator<=>.
+#if defined(_MSC_VER) && !defined(__clang__)
+// MSVC cannot default a non-member comparison operator (C2610), so spell out
+// what the defaulted version does.
+std::partial_ordering operator<=>(const ListValue& lhs, const ListValue& rhs) {
+  return std::lexicographical_compare_three_way(
+      lhs.storage_.begin(), lhs.storage_.end(), rhs.storage_.begin(),
+      rhs.storage_.end());
+}
+#else
 std::partial_ordering operator<=>(const ListValue& lhs,
                                   const ListValue& rhs) = default;
+#endif
 
 bool Value::operator==(bool rhs) const {
   return is_bool() && GetBool() == rhs;

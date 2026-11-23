@@ -80,11 +80,13 @@ class BASE_EXPORT VariantVector final {
     vector_.push_back(std::move(scoped_variant));
   }
 
-  // Specialize VT_DATE because ScopedVariant has a separate SetDate method,
-  // this is because VT_R8 and VT_DATE share the same underlying type.
-  template <>
-  void Insert<VT_DATE>(
-      typename internal::VariantConverter<VT_DATE>::Type value) {
+  // VT_DATE needs a separate SetDate path because VT_R8 and VT_DATE share the
+  // same underlying type.  Expressed as a constrained overload: GCC does not
+  // allow an explicit member-template specialization inside the class.
+  template <VARTYPE ExpectedVartype>
+    requires(ExpectedVartype == VT_DATE)
+  void Insert(
+      typename internal::VariantConverter<ExpectedVartype>::Type value) {
     if (vartype_ == VT_EMPTY) {
       vartype_ = VT_DATE;
     }

@@ -14,6 +14,11 @@
 
 #include "base/win/win_handle_types.h"
 
+#if !defined(_MSC_VER) && !defined(__clang__)
+// MinGW GCC has no __int64 keyword; the Windows typedefs below use it heavily.
+#define __int64 long long
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -22,8 +27,13 @@ extern "C" {
 
 typedef unsigned long DWORD;  // NOLINT(runtime/int)
 typedef long LONG;            // NOLINT(runtime/int)
+#if defined(_MSC_VER) || defined(__clang__)
 typedef __int64 LONGLONG;
 typedef unsigned __int64 ULONGLONG;
+#else
+typedef long long LONGLONG;
+typedef unsigned long long ULONGLONG;
+#endif
 
 #define VOID void
 typedef char CHAR;

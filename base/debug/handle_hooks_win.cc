@@ -159,6 +159,32 @@ void EATPatch(HMODULE module,
 }
 #endif  // defined(ARCH_CPU_32_BITS)
 
+// C2712: MSVC cannot use SEH in a function that needs C++ unwinding, so the
+// guarded call lives in this helper.  Returns true when the patch was applied.
+bool TryPatchFromModule(base::win::IATPatchFunction* patch,
+                        HMODULE module,
+                        const char* function_name,
+                        void* new_function) {
+#if defined(_MSC_VER) || defined(__clang__)
+  __try {
+    // There is no guarantee that |module| is still loaded at this point.
+    return !patch->PatchFromModule(module, "kernel32.dll", function_name,
+                                   new_function);
+  } __except ((GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ||
+               GetExceptionCode() == EXCEPTION_GUARD_PAGE ||
+               GetExceptionCode() == EXCEPTION_IN_PAGE_ERROR)
+                  ? EXCEPTION_EXECUTE_HANDLER
+                  : EXCEPTION_CONTINUE_SEARCH) {
+    return false;
+  }
+#else
+  // GCC has no structured exception handling; a fault in here crashes the
+  // process instead of being reported as a failed patch.
+  return !patch->PatchFromModule(module, "kernel32.dll", function_name,
+                                 new_function);
+#endif
+}
+
 // Performs an IAT interception.
 std::unique_ptr<base::win::IATPatchFunction> IATPatch(HMODULE module,
                                                       const char* function_name,
@@ -169,17 +195,7 @@ std::unique_ptr<base::win::IATPatchFunction> IATPatch(HMODULE module,
   }
 
   auto patch = std::make_unique<base::win::IATPatchFunction>();
-  __try {
-    // There is no guarantee that |module| is still loaded at this point.
-    if (patch->PatchFromModule(module, "kernel32.dll", function_name,
-                               new_function)) {
-      return nullptr;
-    }
-  } __except ((GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ||
-               GetExceptionCode() == EXCEPTION_GUARD_PAGE ||
-               GetExceptionCode() == EXCEPTION_IN_PAGE_ERROR)
-                  ? EXCEPTION_EXECUTE_HANDLER
-                  : EXCEPTION_CONTINUE_SEARCH) {
+  if (!TryPatchFromModule(patch.get(), module, function_name, new_function)) {
     // Leak the patch.
     std::ignore = patch.release();
     return nullptr;

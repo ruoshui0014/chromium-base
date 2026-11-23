@@ -5,6 +5,10 @@
 #ifndef BASE_CONTAINERS_SPAN_FORWARD_INTERNAL_H_
 #define BASE_CONTAINERS_SPAN_FORWARD_INTERNAL_H_
 
+// libstdc++ does not pull these in transitively (libc++/MSVC STL do).
+#include <cstddef>
+#include <limits>
+
 namespace base {
 
 // [span.syn]: Constants

@@ -322,6 +322,12 @@ def main() -> int:
 
     rewrite_includes()
 
+    # Portability patches (MSVC/MinGW support).  Imported lazily so the module
+    # stays a normal library that can be re-run on its own.
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import patch_portability
+    patch_portability.main()
+
     # --------------------------------------------------------------- manifest
     manifest = REPO / "tools" / "base_sources_win_x64_release.txt"
     manifest.write_text(

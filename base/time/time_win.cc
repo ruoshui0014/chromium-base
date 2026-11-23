@@ -42,7 +42,26 @@
 
 #include <mmsystem.h>
 #include <stdint.h>
+#if defined(_MSC_VER)
 #include <windows.foundation.h>
+#else
+// mingw-w64's windows.foundation.h cannot be used from C++: it specializes
+// IReference<BYTE> and IReference<boolean> even though boolean is a typedef for
+// BYTE.  //base only needs these two POD types, whose layout is fixed by the
+// Windows Runtime ABI.
+namespace ABI {
+namespace Windows {
+namespace Foundation {
+struct DateTime {
+  INT64 UniversalTime;
+};
+struct TimeSpan {
+  INT64 Duration;
+};
+}  // namespace Foundation
+}  // namespace Windows
+}  // namespace ABI
+#endif
 
 #include <atomic>
 #include <ostream>

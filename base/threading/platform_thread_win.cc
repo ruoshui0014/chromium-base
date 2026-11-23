@@ -65,11 +65,16 @@ void SetNameInternal(PlatformThreadId thread_id, const char* name) {
   info.dwThreadID = thread_id.raw();
   info.dwFlags = 0;
 
+#if defined(_MSC_VER) || defined(__clang__)
   __try {
     RaiseException(kVCThreadNameException, 0, sizeof(info) / sizeof(ULONG_PTR),
                    reinterpret_cast<ULONG_PTR*>(&info));
   } __except (EXCEPTION_EXECUTE_HANDLER) {
   }
+#else
+  RaiseException(kVCThreadNameException, 0, sizeof(info) / sizeof(ULONG_PTR),
+                 reinterpret_cast<ULONG_PTR*>(&info));
+#endif
 }
 
 struct ThreadParams {

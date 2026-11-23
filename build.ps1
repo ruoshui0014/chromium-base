@@ -1,4 +1,4 @@
-﻿# Builds the standalone //base with xmake and runs the test suite.
+# Builds the standalone //base with xmake and runs the test suite.
 #
 #   .\build.ps1                 configure + build + test
 #   .\build.ps1 -Clean          wipe the build tree first
@@ -63,7 +63,7 @@ Write-Host "configuring (release)" -ForegroundColor Cyan
 # --runtimes=MD: the library, the tests and the xmake-repo packages all use the
 # dynamic CRT.  The first configure also downloads and builds the packages
 # (abseil, zlib, double-conversion, boringssl, gtest) if they are not cached.
-& xmake f -m release --runtimes=MD -y
+& xmake f -m release --runtimes=MD --toolchain=clang-cl --base_compiler=clang-cl -y
 if ($LASTEXITCODE -ne 0) { throw "xmake configure failed" }
 
 Write-Host "building all targets ($Jobs jobs)" -ForegroundColor Cyan

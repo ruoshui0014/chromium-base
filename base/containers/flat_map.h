@@ -234,11 +234,11 @@ class flat_map : public ::base::internal::
   iterator insert_or_assign(const_iterator hint, K&& key, M&& obj);
 
   template <class K, class... Args>
-    requires(std::is_constructible_v<key_type, K &&>)
+    requires(std::is_constructible_v<Key, K &&>)
   std::pair<iterator, bool> try_emplace(K&& key, Args&&... args);
 
   template <class K, class... Args>
-    requires(std::is_constructible_v<key_type, K &&>)
+    requires(std::is_constructible_v<Key, K &&>)
   iterator try_emplace(const_iterator hint, K&& key, Args&&... args);
 
   // --------------------------------------------------------------------------
@@ -324,9 +324,7 @@ auto flat_map<Key, Mapped, Compare, Container>::insert_or_assign(
 
 template <class Key, class Mapped, class Compare, class Container>
 template <class K, class... Args>
-  requires(std::is_constructible_v<
-           typename flat_map<Key, Mapped, Compare, Container>::key_type,
-           K &&>)
+  requires(std::is_constructible_v<Key, K &&>)
 auto flat_map<Key, Mapped, Compare, Container>::try_emplace(K&& key,
                                                             Args&&... args)
     -> std::pair<iterator, bool> {
@@ -338,9 +336,7 @@ auto flat_map<Key, Mapped, Compare, Container>::try_emplace(K&& key,
 
 template <class Key, class Mapped, class Compare, class Container>
 template <class K, class... Args>
-  requires(std::is_constructible_v<
-           typename flat_map<Key, Mapped, Compare, Container>::key_type,
-           K &&>)
+  requires(std::is_constructible_v<Key, K &&>)
 auto flat_map<Key, Mapped, Compare, Container>::try_emplace(const_iterator hint,
                                                             K&& key,
                                                             Args&&... args)

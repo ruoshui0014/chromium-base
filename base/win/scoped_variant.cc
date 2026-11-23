@@ -4,6 +4,11 @@
 
 #include "base/win/scoped_variant.h"
 
+#if !defined(_MSC_VER)
+// mingw-w64's oleauto.h omits VariantCompare.
+extern "C" HRESULT WINAPI VariantCompare(REFVARIANT var1, REFVARIANT var2);
+#endif
+
 #include <wrl/client.h>
 
 #include <algorithm>
@@ -107,7 +112,7 @@ VARIANT* ScopedVariant::Receive() {
 
 VARIANT ScopedVariant::Copy() const {
   VARIANT ret = {{{VT_EMPTY}}};
-  ::VariantCopy(&ret, &var_);
+  ::VariantCopy(&ret, const_cast<VARIANT*>(&var_));
   return ret;
 }
 
@@ -291,7 +296,7 @@ void ScopedVariant::Set(SAFEARRAY* array) {
 
 void ScopedVariant::Set(const VARIANT& var) {
   DCHECK(!IsLeakableVarType(var_.vt)) << "leaking variant: " << var_.vt;
-  if (FAILED(::VariantCopy(&var_, &var))) {
+  if (FAILED(::VariantCopy(&var_, const_cast<VARIANT*>(&var)))) {
     DLOG(ERROR) << "VariantCopy failed";
     var_.vt = VT_EMPTY;
   }
