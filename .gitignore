@@ -4,6 +4,11 @@ build/
 _probe/
 compile_commands.json
 .vscode/compile_commands.json
+
+# Generated SDK and example builds
+sdk/
+examples/*/build/
+examples/*/.xmake/
 *.obj
 *.pdb
 *.ilk

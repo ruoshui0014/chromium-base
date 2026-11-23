@@ -1,4 +1,4 @@
-# Builds the standalone //base with xmake and runs the test suite.
+﻿# Builds the standalone //base with xmake and runs the test suite.
 #
 #   .\build.ps1                 configure + build + test
 #   .\build.ps1 -Clean          wipe the build tree first
@@ -67,7 +67,7 @@ Write-Host "configuring (release)" -ForegroundColor Cyan
 if ($LASTEXITCODE -ne 0) { throw "xmake configure failed" }
 
 Write-Host "building all targets ($Jobs jobs)" -ForegroundColor Cyan
-& xmake build @jobsArg base base_tests base_smoke
+& xmake build @jobsArg chromium_base base_tests base_smoke
 if ($LASTEXITCODE -ne 0) { throw "build failed" }
 
 $failed = 0
@@ -89,3 +89,4 @@ if ($failed -ne 0) {
 }
 Write-Host "all tests passed" -ForegroundColor Green
 exit 0
+

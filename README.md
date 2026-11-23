@@ -6,18 +6,21 @@
 - 上游来源：`E:\src\chromium120.0.6099.299\src\base`（Chromium 120.0.6099.299）
 - 目标平台：**Windows x64**（编译器必须是 clang-cl，上游 `base/BUILD.gn` 里明确
   `assert(!is_win || is_clang, "only clang-cl is supported on Windows")`）
-- 构建产物：`base.lib`（静态库）+ `base_tests.exe` + `base_smoke.exe`
+- 构建产物：`chromium_base.lib`（静态库）+ `base_tests.exe` + `base_smoke.exe`
+- 对外用法：`includes("base.lua")` + `add_deps("chromium_base")`，或生成 SDK 供
+  CMake / pkg-config 使用（见「作为源码库被其他项目使用」）
 
 ## 当前状态（已验证）
 
 | 项目 | 结果 |
 | --- | --- |
 | 第三方依赖 | ✅ 5 个来自 **xmake-repo**（abseil / zlib / double-conversion / BoringSSL / gtest），只有仓库里没有的 3 个才 vendored |
-| `base.lib` 编译 + 归档 | ✅ 通过（408 个 base 翻译单元） |
+| `chromium_base.lib` 编译 + 归档 | ✅ 通过（408 个 base 翻译单元） |
 | `base_tests.exe`（gtest） | ✅ 72 个用例，**71 通过 / 1 跳过**（跳过项为仅 Debug 生效的 ThreadChecker 检查） |
 | `base_smoke.exe`（不依赖 googletest） | ✅ 通过 |
 | 一键脚本 `build.ps1` | ✅ 配置 + 编译 + 运行全部测试 |
 | 全量重建（删除 build/ 后） | ✅ 可复现 |
+| **被其他工程消费** | ✅ 两种方式都验证通过：xmake 源码集成（`examples/xmake-consumer`）、SDK + CMake `find_package`（`examples/cmake-consumer`）；一键验证 `tools/verify_consumers.ps1` |
 
 ## 快速开始
 
@@ -44,8 +47,87 @@
 # 先把 clang-cl 所在目录加入 PATH
 $env:PATH = "$env:BASE_LLVM_DIR;$env:PATH"
 xmake f -m release --runtimes=MD -y     # 首次会安装 xmake-repo 依赖
-xmake build -j 16 base base_tests base_smoke
+xmake build -j 16 chromium_base base_tests base_smoke
 .\build\tests\base_tests.exe            # 或 xmake run base_tests
+```
+
+## 作为源码库被其他项目使用
+
+库定义单独放在 [base.lua](base.lua)（不含 `set_project` 等工程级设置），因此
+**可以直接被别的 xmake 工程 include**；同时 `tools/make_sdk.py` 能产出
+自包含的 SDK 供 CMake / pkg-config 使用。两种方式都有可运行的示例工程：
+
+```
+examples/xmake-consumer/     # xmake 源码集成
+examples/cmake-consumer/     # SDK + CMake find_package
+tools/verify_consumers.ps1   # 一键构建并运行上面两个示例
+```
+
+### 方式一：xmake 源码集成（推荐）
+
+```lua
+-- 使用方 xmake.lua
+set_toolchains("clang-cl")        -- //base 只能用 clang-cl 编译
+set_languages("cxx20")
+add_rules("mode.release")
+
+includes("<path>/chromium-base/base.lua")
+
+target("app")
+    set_kind("binary")
+    add_files("main.cc")
+    add_deps("chromium_base")     -- 头文件/宏/编译选项/依赖库/系统库全部传递
+    set_runtimes("MD")            -- 必须与库一致（见下）
+```
+
+`add_deps("chromium_base")` 会传递：公开 include 目录（`base/`、`gen/`、
+`build_config/`、partition_alloc 头）、公开宏（`NDEBUG`、`OFFICIAL_BUILD`、
+`IS_RAW_PTR_IMPL`、Windows 配置宏）、公开编译选项（`/std:c++20`、`/GR-`、
+`/Zc:sizedDealloc-`、`/bigobj`、`/utf-8`）、5 个 xmake-repo 依赖包（含头文件与
+链接库）以及 Windows 系统库。
+
+使用方只需自己决定两件事：**clang-cl 工具链**和 **`/MD` 运行库**
+（clang-cl 工具链默认 `/MT`，与包和本库不一致会触发 `LNK2038`）。
+
+### 方式二：SDK + CMake / pkg-config
+
+```powershell
+python tools/make_sdk.py          # 生成 sdk/（约 100 MB：库 + 依赖头/库 + CMake 配置）
+```
+
+`make_sdk.py` 会合并出完整、自包含的布局：
+
+```
+sdk/
+  include/         base/ build/ partition_alloc/ testing/
+                   absl/ openssl/ double-conversion/ gtest/ zlib.h
+  lib/             chromium_base.lib + absl_*.lib + crypto/ssl + zlib + double-conversion
+  lib/cmake/chromium-base/chromium-base-config.cmake   # find_package(chromium-base)
+  lib/pkgconfig/chromium-base.pc                       # pkg-config
+  SDK-README.md
+```
+
+CMake 使用方（//base 头文件会 `#error` 拒绝 MSVC，所以必须用 clang-cl，VS 生成器
+下就是 `-T ClangCL`）：
+
+```powershell
+cmake -S app -B app/build -G "Visual Studio 17 2022" -A x64 -T ClangCL `
+      -DCMAKE_PREFIX_PATH=<repo>\sdk
+cmake --build app/build --config Release
+```
+
+```cmake
+find_package(chromium-base CONFIG REQUIRED)
+target_link_libraries(app PRIVATE chromium_base)   # 依赖自动传递
+```
+
+pkg-config 使用方：`PKG_CONFIG_PATH=<repo>/sdk/lib/pkgconfig`，
+`pkg-config --cflags --libs chromium-base`。
+
+一键验证两种消费方式：
+
+```powershell
+.\tools\verify_consumers.ps1
 ```
 
 ## 第三方依赖：先查 xmake-repo，有则用之
@@ -69,7 +151,7 @@ xmake build -j 16 base base_tests base_smoke
 
 实现要点：
 
-- 依赖声明在 [xmake.lua](xmake.lua) 顶部（`add_requires(...)`），target 用
+- 依赖声明在 [base.lua](base.lua) 顶部（`add_requires(...)`），target 用
   `add_packages(...)` 引入头文件与链接库。
 - Chromium 的源码里写的是**树内路径**（如 `#include "third_party/abseil-cpp/absl/..."`），
   而 xmake 包提供的是标准路径。这个差异由
@@ -86,18 +168,23 @@ xmake build -j 16 base base_tests base_smoke
 base/           裁剪后的 Chromium //base 源码（408 个 .cc + 全部头文件）
   third_party/  base 自带、xmake-repo 没有的第三方代码：
                 cityhash / cityhash_v103 / superfasthash / nspr / icu_utf（仅头文件）
+base.lua        可被其他 xmake 工程 include 的库定义（target chromium_base +
+                公开接口 + xmake-repo 依赖），不含工程级设置
 build/          xmake 构建输出目录（不提交；Chromium 原来的 build/ 头文件
                 已挪到 build_config/，避免与输出目录冲突）
 build_config/   Chromium 的 build/build_config.h 与 build/buildflag.h
+examples/       消费本库的示例工程：xmake-consumer / cmake-consumer
 gen/            GN 原本在构建时生成的头文件（*_buildflags.h 等），
                 由 tools/gen_config.py 生成
+sdk/            tools/make_sdk.py 生成的 SDK（不提交）：合并后的 include/、lib/、
+                CMake 配置与 pkg-config 文件
 shims/          裁剪后仍被引用的少量符号的替代实现（tracing / partition_alloc）
 testing/        Chromium 的 gtest/gmock 转发头（已改为 include xmake 包的 gtest）
 tests/          测试：googletest 用例 + 无依赖冒烟测试
 third_party/
   modp_b64/     base64 依赖（xmake-repo 没有此包）
-tools/          抽取/生成/诊断脚本
-xmake.lua       构建脚本（替换 base/BUILD.gn 的 5472 行）
+tools/          抽取/生成/SDK/诊断脚本
+xmake.lua       工程文件（替换 base/BUILD.gn 的 5472 行），include base.lua
 build.ps1       一键构建 + 测试
 LICENSE.chromium 上游 Chromium 的 BSD-3 许可证
 ```
@@ -140,16 +227,16 @@ Chromium 基础设施（perfetto、PartitionAlloc、ICU、Rust、libc++）的子
 
 | GN | xmake | 说明 |
 | --- | --- | --- |
-| `//base:base`（component/static_library） | `target("base")` (`static`) | `base/*.cc` + `base/**/*.cc` + shims |
+| `//base:base`（component/static_library） | `target("chromium_base")` (`static`, 产物 `chromium_base.lib`) | `base/*.cc` + `base/**/*.cc` + shims；定义在 `base.lua` |
 | `//third_party/abseil-cpp:absl` | **xmake-repo `abseil` 包** | 不再 vendored/自建 target |
 | `//third_party/boringssl` | **xmake-repo `boringssl` 包** | 不再有 CNG 替身 |
 | `//third_party/zlib` | **xmake-repo `zlib` 包** | 只用到 `crc32_z` |
 | `//base/third_party/double_conversion` | **xmake-repo `double-conversion` 包** | `static_library("double_conversion")` → package |
 | `//testing/gtest`、`//testing/gmock` | **xmake-repo `gtest` 包** | `gmock=false` |
 | `//base:base_unittests` | `target("base_tests")` | `tests/*.cc` + gtest 包 |
-| `//base:base_static` | 并入 `target("base")` | `base_switches.cc` 等 |
-| `//base/third_party/{cityhash,cityhash_v103,superfasthash,nspr}` | 并入 `target("base")` | xmake-repo 没有对应包 |
-| `//third_party/modp_b64` | 并入 `target("base")` | xmake-repo 没有对应包 |
+| `//base:base_static` | 并入 `target("chromium_base")` | `base_switches.cc` 等 |
+| `//base/third_party/{cityhash,cityhash_v103,superfasthash,nspr}` | 并入 `target("chromium_base")` | xmake-repo 没有对应包 |
+| `//third_party/modp_b64` | 并入 `target("chromium_base")` | xmake-repo 没有对应包 |
 | GN `buildflag_header` 目标 | `gen/**/*buildflags.h` | 由 `tools/gen_config.py` 生成 |
 | `build/config/compiler:*` 等编译参数 | `BASE_CXXFLAGS` / `BASE_DEFINES` | 逐条对照 `base.ninja` 手写，去掉 LTO/PGO/clang 插件/`-Werror` |
 
@@ -189,6 +276,8 @@ python tools/gen_config.py
 | `tools/extract_from_chromium.py` | 从 Chromium 检出重新抽取源码：TU 清单来源、裁剪规则、额外依赖、**第三方 include 前缀重写**（指向 xmake-repo 包）、本地补丁 |
 | `tools/snapshot_buildflags.py` | 从 GN 的 `gen/` 快照出 `tools/buildflags.py`（迁移用，一次性） |
 | `tools/gen_config.py` | 生成 `gen/`（可重复执行） |
+| `tools/make_sdk.py` | 生成自包含 SDK（合并 include、打包依赖库、写 CMake/pkg-config 配置） |
+| `tools/verify_consumers.ps1` | 一键验证两种消费方式（xmake 源码集成 + SDK/CMake），含构建与运行 |
 | `tools/probe_compile.py` | 并行编译全部 TU 并汇总**所有**错误（xmake 遇错即停，排错时很有用） |
 
 ## 测试
@@ -216,6 +305,10 @@ python tools/gen_config.py
   （`~/.xmake/packages`），或用 `xmake g --pkg_searchdirs` 指向预下载目录。
 - 使用 `/MD`（动态 CRT）而不是 Chromium 官方的 `/MT`，以与 xmake-repo 预编译包一致；
   运行时需要 VC++ 运行库（本机 System32 已有）。
+- 消费方约束：必须是 clang-cl（Chromium 头文件对 MSVC 直接 `#error`）、C++20、
+  `/MD`。xmake 方式下 C++20/宏/选项/链接库由 `chromium_base` 自动传递；SDK 方式下
+  由 `chromium-base-config.cmake` 传递。
 - 未包含 `base/test/`（`TestSuite`、`TaskEnvironment` 等）；测试入口在
   `tests/test_main.cc` 中自建等价的最小全局状态。
-- `base.lib` 约 71 MB（含 `/Z7` 调试信息），其余依赖为 xmake 包（独立 lib）。
+- `chromium_base.lib` 约 71 MB（含 `/Z7` 调试信息）；SDK 约 100 MB（含 abseil /
+  BoringSSL 等依赖的头文件与静态库）。
