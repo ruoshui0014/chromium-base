@@ -43,6 +43,16 @@ add_rules("mode.release", "mode.debug")
 -- dependencies.
 includes("base.lua")
 
+-- With the CNG backend, compat/ (the BoringSSL stand-in headers) is private to
+-- the library so that it never shadows a consumer's real BoringSSL.  The tests
+-- in this repository include <openssl/...> themselves, so they need it.
+-- External consumers that use base/rand_util.h or base/hash/md5_boringssl.h
+-- without a BoringSSL of their own must add <repo>/compat to their own include
+-- path as well.
+if (get_config("base_crypto") or "boringssl") == "cng" then
+    add_includedirs(path.join(os.scriptdir(), "compat"), {public = true})
+end
+
 -- Toolchain follows --base_compiler (which base.lua also reads); clang-cl is
 -- the default because //base requires it on Windows.
 local base_compiler = (get_config("base_compiler") or "clang-cl"):lower()

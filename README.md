@@ -209,6 +209,12 @@ OpenSSL/BoringSSL 符号（`SSL_*`、`ERR_*`、`MD5_*`、`SHA256_*`、`RAND_byte
 符号名都带 `chromium_base_` 前缀（见 `compat/openssl/base.h`），不会与使用方的
 BoringSSL 冲突。
 
+注意 CNG 模式下 `compat/` 是**私有** include 目录：使用方已经有 BoringSSL/OpenSSL
+头（这正是选 CNG 的前提），若把 `compat/` 也加进使用方路径，`<openssl/base.h>`
+会命中替身而 `<openssl/err.h>` 命中真 BoringSSL，两套头混用会编译失败
+（`unknown type name 'CRYPTO_THREADID'` 之类）。MinGW 构建是唯一例外——它本来
+就没有 BoringSSL，所以替身头对使用方公开。
+
 **注意**：库是 release 配置产物，公开宏里带 `NDEBUG` + `OFFICIAL_BUILD`，因此
 使用方的编译单元里 `DCHECK`/`ABSL_DCHECK`/`assert` 也会失效（这是为了让头文件内联
 代码与库保持一致，必须如此）。用 C++20 及以上标准的 debug 工程可以使用本库，但

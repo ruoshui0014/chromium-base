@@ -316,6 +316,15 @@ target("chromium_base", function ()
     if use_shim_crypto then
         -- No BoringSSL build: use the bundled CNG implementation instead
         -- (exactly what the MinGW toolchains already use).
+        --
+        -- These include dirs stay private.  --base_crypto=cng is selected by
+        -- consumers that already ship a real BoringSSL, and putting the shim in
+        -- front of their <openssl/...> path mixes two header sets: <openssl/base.h>
+        -- would come from the shim while <openssl/err.h> comes from the real
+        -- BoringSSL ("unknown type name 'CRYPTO_THREADID'", "unknown type name
+        -- 'OPENSSL_INLINE'").  MSVC-ABI consumers therefore use their own
+        -- BoringSSL headers; GNU consumers get the shim exported below because
+        -- their build has no BoringSSL at all.
         add_includedirs(path.join(ROOT, "compat"))
         add_files(path.join(ROOT, "compat/crypto_shim.cc"))
         if is_gnu then
@@ -343,13 +352,14 @@ target("chromium_base", function ()
     else
         add_cxxflags(PUBLIC_GNU_FLAGS, {public = true})
     end
-    if use_shim_crypto then
-        -- Public //base headers (base/rand_util.h, base/hash/md5_boringssl.h)
-        -- include <openssl/...>, so consumers need the shim headers too.
+    if use_shim_crypto and is_gnu then
+        -- GNU builds have no BoringSSL of their own, so consumers need the shim
+        -- headers to include base/rand_util.h, base/hash/md5_boringssl.h, ...
+        -- MSVC-ABI consumers in cng mode already bring their own BoringSSL
+        -- headers (that is why cng mode is selected), see the private block
+        -- above.
         add_includedirs(path.join(ROOT, "compat"), {public = true})
-        if is_gnu then
-            add_includedirs(path.join(ROOT, "compat/mingw"), {public = true})
-        end
+        add_includedirs(path.join(ROOT, "compat/mingw"), {public = true})
     end
     add_packages(BASE_PACKAGES, {public = true})
     add_syslinks(BASE_SYSLINKS, {public = true})
