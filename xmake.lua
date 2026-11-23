@@ -67,6 +67,16 @@ target("base_smoke")
     set_default(false)
     set_targetdir("build/tests")
 
+-- base::RunLoop task sample (also available as a standalone project in
+-- examples/run_loop).
+target("base_run_loop_demo")
+    set_kind("binary")
+    add_files("examples/run_loop/main.cc")
+    add_deps("chromium_base")
+    set_runtimes("MD")
+    set_default(false)
+    set_targetdir("build/tests")
+
 
 
 

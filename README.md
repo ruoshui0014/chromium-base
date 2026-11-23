@@ -21,6 +21,7 @@
 | 一键脚本 `build.ps1` | ✅ 配置 + 编译 + 运行全部测试 |
 | 全量重建（删除 build/ 后） | ✅ 可复现 |
 | **被其他工程消费** | ✅ 两种方式都验证通过：xmake 源码集成（`examples/xmake-consumer`）、SDK + CMake `find_package`（`examples/cmake-consumer`）；一键验证 `tools/verify_consumers.ps1` |
+| **RunLoop 任务示例** | ✅ `examples/run_loop`（也可 `xmake build base_run_loop_demo && xmake run base_run_loop_demo`）：QuitClosure / 延时任务 / 嵌套 RunLoop / RepeatingTimer / RunUntilIdle 五种用法 |
 | **多编译器** | ✅ **clang-cl / MSVC / MinGW gcc / MinGW clang** 四种都可构建；一键验证 `tools/verify_toolchains.ps1`（详见「多编译器支持」） |
 
 ## 多编译器支持
@@ -144,6 +145,7 @@ xmake build -j 16 chromium_base base_tests base_smoke
 ```
 examples/xmake-consumer/     # xmake 源码集成
 examples/cmake-consumer/     # SDK + CMake find_package
+examples/run_loop/           # base::RunLoop 任务案例（5 种用法）
 tools/verify_consumers.ps1   # 一键构建并运行上面两个示例
 ```
 
@@ -257,7 +259,7 @@ base.lua        可被其他 xmake 工程 include 的库定义（target chromium
 build/          xmake 构建输出目录（不提交；Chromium 原来的 build/ 头文件
                 已挪到 build_config/，避免与输出目录冲突）
 build_config/   Chromium 的 build/build_config.h 与 build/buildflag.h
-examples/       消费本库的示例工程：xmake-consumer / cmake-consumer
+examples/       消费本库的示例工程：xmake-consumer / cmake-consumer / run_loop
 gen/            GN 原本在构建时生成的头文件（*_buildflags.h 等），
                 由 tools/gen_config.py 生成
 sdk/            tools/make_sdk.py 生成的 SDK（不提交）：合并后的 include/、lib/、
