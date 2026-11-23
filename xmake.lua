@@ -98,6 +98,15 @@ target("base_async_file_demo")
     set_default(false)
     set_targetdir("build/tests")
 
+-- JSON manipulation with base::Value / base/json (examples/json).
+target("base_json_demo")
+    set_kind("binary")
+    add_files("examples/json/main.cc")
+    add_deps("chromium_base")
+    set_runtimes("MD")
+    set_default(false)
+    set_targetdir("build/tests")
+
 
 
 
