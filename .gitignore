@@ -1,5 +1,6 @@
-# Build output
-build/
+# Build output (root only: a bare "build/" also matches the tracked
+# Chromium headers in build_config/build/ and gen/build/).
+/build/
 .xmake/
 _probe/
 compile_commands.json
