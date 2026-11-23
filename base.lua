@@ -16,12 +16,14 @@
 -- Rules for this file:
 --   * no project-wide settings (set_project / set_toolchains / set_languages are
 --     done by xmake.lua or the consumer) so including it cannot disturb the
---     consumer's project; the one exception is the C++20 requirement, which is
---     set here because //base headers need it.
+--     consumer's project; the C++20 requirement is set on the target only.
 --   * every path is absolute (derived from this file's directory), because
 --     relative paths in xmake resolve against the *consumer's* project dir.
 --   * the public interface (include dirs, defines, flags, packages, system
 --     libs) is exported so `add_deps("chromium_base")` is all a consumer needs.
+--   * the CRT is *not* hard-coded: it follows the consuming project (or
+--     --base_runtimes=), because everything linked into the final binary,
+--     including the xmake-repo packages, has to agree on it.
 --
 -- Supported compilers (all four verified, see tools/verify_toolchains.ps1):
 --   * clang-cl   (LLVM, MSVC ABI)       xmake f --toolchain=clang-cl
@@ -35,7 +37,12 @@
 
 local ROOT = path.absolute(os.scriptdir())
 
-set_languages("cxx20")
+-- The C++ standard is set on the target below, *not* here.  A project-scope
+-- set_languages("cxx20") applies to every target defined after this file has
+-- been included, i.e. it silently downgrades a consumer that builds with a
+-- newer standard (xmake appends flags, so a C++23 consumer ended up with
+-- "-std:c++latest ... /std:c++20").  Consuming projects must compile with
+-- C++20 or newer; the library itself is always built as C++20.
 
 -- ---------------------------------------------------------------------------
 -- Compiler family detection
@@ -64,6 +71,25 @@ local configured_toolchain = (get_config("base_compiler") or "clang-cl"):lower()
 local is_gnu = (configured_toolchain == "mingw")
 local is_msvc_cl = (configured_toolchain == "msvc")
 local is_clang_cl = not is_gnu and not is_msvc_cl
+
+-- CRT of the archive.  This must match the CRT of the final binary, and the
+-- xmake-repo packages are built with whatever runtime the consuming project
+-- uses, so the library follows the project instead of hard-coding /MD:
+--
+--   * empty (default) -> inherit the consuming project's runtime.  The
+--     standalone build passes --runtimes=MD (build.ps1, README) and a /MT
+--     consumer such as a Node/V8 addon project keeps its static CRT.
+--   * "MD"/"MT"/...   -> force a value for this target only (the packages then
+--     still follow the project, so this is only useful when they agree).
+--
+-- Mixing runtimes produces a link error per object ("LNK2038: RuntimeLibrary
+-- mismatch"), which is how this used to fail when the library was included by
+-- an /MT project.
+option("base_runtimes", function () 
+    set_default("")
+    set_values("", "MT", "MTd", "MD", "MDd")
+    set_description("CRT for chromium_base (empty = follow the consumer project)")
+end)
 
 -- ---------------------------------------------------------------------------
 -- Third-party dependencies: prefer xmake-repo, pin what Chromium 120 uses.
@@ -169,7 +195,10 @@ local PUBLIC_DEFINES = {
 }
 
 local PUBLIC_MSVC_FLAGS = {
-    "/std:c++20",
+    -- No /std: flag here: the target below is built as C++20 via
+    -- set_languages(), and exporting a standard would override (downgrade) a
+    -- consumer that builds with C++23.  C++20 is the minimum this interface
+    -- requires.
     "/GR-",                  -- Chromium builds without RTTI; base types have none
     "/Zc:sizedDealloc-",     -- matches Chromium's operator new/delete configuration
     "/bigobj",               -- //base translation units/headers are huge
@@ -181,7 +210,7 @@ if is_msvc_cl then
 end
 
 local PUBLIC_GNU_FLAGS = {
-    "-std=c++20",
+    -- Same as above: no -std= flag, C++20 is only the minimum requirement.
     "-fno-rtti",
     "-fms-extensions",       -- __try/__except, __uuidof, __declspec
     "-Wno-attributes",
@@ -220,6 +249,17 @@ target("chromium_base", function ()
     -- sit next to other projects' libs without clashing.
     set_basename("chromium_base")
 
+    -- The library itself is always C++20 (target scope, so it does not change
+    -- the standard of the including project).
+    set_languages("cxx20")
+
+    -- Follow the consumer's CRT unless --base_runtimes= asks for a specific
+    -- one; see the option above.
+    local base_runtimes = get_config("base_runtimes")
+    if base_runtimes and base_runtimes ~= "" and not is_gnu then
+        set_runtimes(base_runtimes)
+    end
+
     -- Sources: the trimmed //base tree plus the libraries xmake-repo cannot
     -- provide (see README).  Absolute paths keep this file location agnostic.
     add_files(
@@ -236,9 +276,8 @@ target("chromium_base", function ()
     add_packages(BASE_PACKAGES)
 
     if not is_gnu then
-        -- xmake-repo packages are built with the dynamic CRT; keep everything
-        -- on /MD (a consumer must use the same runtime, see README).
-        set_runtimes("MD")
+        -- The CRT is inherited from the project (see above) so that this
+        -- archive matches both the final binary and the xmake-repo packages.
         add_cxxflags(PRIVATE_MSVC_FLAGS)
         if is_msvc_cl then
             add_cxxflags(PRIVATE_MSVC_CL_FLAGS)

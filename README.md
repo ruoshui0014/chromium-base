@@ -86,9 +86,10 @@ msvc       ok        ok
 - **编译器族由 `--base_compiler=` 显式选择**（`base.lua` 里的 xmake option），因为它无法在
   被 include 的库文件里可靠地从 toolchain 推导出来；`build.ps1` 默认 clang-cl。
 - 各族的编译选项/宏/链接在 `base.lua` 中分组：
-  - MSVC ABI：`/std:c++20 /GR- /Zc:sizedDealloc- /bigobj /utf-8 /MD`；`cl.exe` 额外加
+  - MSVC ABI：`/std:c++20 /GR- /Zc:sizedDealloc- /bigobj /utf-8`；`cl.exe` 额外加
     `/Zc:preprocessor`（`//base` 的宏用 `__VA_OPT__`）和 `/Zc:__cplusplus`（PartitionAlloc
-    检查 C++20）；clang-cl 额外加 `-fmsc-version=1934`。
+    检查 C++20）；clang-cl 额外加 `-fmsc-version=1934`。运行库（`/MD`、`/MT`）**不在库内
+    写死**，跟随使用方工程（见下文「运行库」）。
   - GNU ABI：`-std=c++20 -fno-rtti -fms-extensions`，不链接 BoringSSL，改用
     `compat/openssl` + `compat/crypto_shim.cc`（Windows CNG 实现）。
 - 为使上游代码在四种编译器下都能编译，`tools/patch_portability.py` 对源码打了约 20 处
@@ -158,7 +159,7 @@ tools/verify_consumers.ps1   # 一键构建并运行上面两个示例
 ```lua
 -- 使用方 xmake.lua
 set_toolchains("clang-cl")        -- //base 只能用 clang-cl 编译
-set_languages("cxx20")
+set_languages("cxx20")            -- 至少 C++20；用 C++23 也没问题
 add_rules("mode.release")
 
 includes("<path>/chromium-base/base.lua")
@@ -167,17 +168,34 @@ target("app")
     set_kind("binary")
     add_files("main.cc")
     add_deps("chromium_base")     -- 头文件/宏/编译选项/依赖库/系统库全部传递
-    set_runtimes("MD")            -- 必须与库一致（见下）
 ```
 
 `add_deps("chromium_base")` 会传递：公开 include 目录（`base/`、`gen/`、
 `build_config/`、partition_alloc 头）、公开宏（`NDEBUG`、`OFFICIAL_BUILD`、
-`IS_RAW_PTR_IMPL`、Windows 配置宏）、公开编译选项（`/std:c++20`、`/GR-`、
+`IS_RAW_PTR_IMPL`、Windows 配置宏）、公开编译选项（`/GR-`、
 `/Zc:sizedDealloc-`、`/bigobj`、`/utf-8`）、5 个 xmake-repo 依赖包（含头文件与
 链接库）以及 Windows 系统库。
 
-使用方只需自己决定两件事：**clang-cl 工具链**和 **`/MD` 运行库**
-（clang-cl 工具链默认 `/MT`，与包和本库不一致会触发 `LNK2038`）。
+使用方只需自己决定两件事：**clang-cl 工具链**和**运行库**。
+
+**运行库（CRT）**：库不再写死 `/MD`，而是**跟随使用方工程**——因为最终二进制里
+所有目标文件（本库、使用方、xmake-repo 预编译包）必须用同一个 CRT，混用会得到
+`LNK2038: RuntimeLibrary mismatch`。因此：
+
+* 使用方默认什么都不用写，库继承工程的运行库设置（xmake 默认值、`--runtimes=`
+  或工程里的 `set_runtimes(...)`）。用 `/MT` 的工程（Node/V8 插件、mimalloc 等）
+  直接保持 `/MT` 即可。
+* 需要强制指定时用 `xmake f --base_runtimes=MD`（或 `MT`/`MTd`/`MDd`），但此时
+  xmake-repo 包仍跟随工程，两者必须一致。
+
+**C++ 标准**：库自身固定用 C++20 编译（`set_languages` 只作用在 `chromium_base`
+目标上，不会改动使用方工程的标准），对外只要求「C++20 或更高」，不再向使用方
+传递 `/std:c++20`，所以使用方用 C++23 构建时不会被降级。
+
+**注意**：库是 release 配置产物，公开宏里带 `NDEBUG` + `OFFICIAL_BUILD`，因此
+使用方的编译单元里 `DCHECK`/`ABSL_DCHECK`/`assert` 也会失效（这是为了让头文件内联
+代码与库保持一致，必须如此）。用 C++20 及以上标准的 debug 工程可以使用本库，但
+拿不到 Chromium 的调试断言。
 
 ### 方式二：SDK + CMake / pkg-config
 
@@ -247,8 +265,10 @@ pkg-config 使用方：`PKG_CONFIG_PATH=<repo>/sdk/lib/pkgconfig`，
   而 xmake 包提供的是标准路径。这个差异由
   [tools/extract_from_chromium.py](tools/extract_from_chromium.py) 的
   `INCLUDE_REWRITES` 自动重写（本次共 42 个文件），见下文「抽取脚本」。
-- **运行库**：xmake-repo 的包默认用动态 CRT（`/MD`），因此本项目的 target 也固定
-  `runtimes = MD`（`xmake f --runtimes=MD`）。Chromium 官方用 `/MT`，这是为包兼容做的取舍。
+- **运行库**：库不写死 CRT，跟随使用方工程（见「方式一：xmake 源码集成」里的
+  「运行库（CRT）」）。本仓库自己的构建默认 `runtimes = MD`（`build.ps1` 传
+  `--runtimes=MD`），因为 xmake-repo 的包跟随工程运行库；把整个工程切到 `/MT`
+  （Chromium 官方的选择）同样可用，但库、使用方和包必须一致，否则 `LNK2038`。
 - `base/gtest_prod_util.h` 会被 `base/time/time.h` 等公开头文件包含，所以 `base`
   target 也需要 gtest 的头文件（只编译期，不链接）。
 
@@ -422,11 +442,11 @@ python tools/gen_config.py
 - 无 tracing/PartitionAlloc/ICU/Rust，见上面「行为差异」。
 - 首次构建需要网络下载 xmake-repo 包；离线构建要求这些包已在 xmake 包缓存中
   （`~/.xmake/packages`），或用 `xmake g --pkg_searchdirs` 指向预下载目录。
-- 使用 `/MD`（动态 CRT）而不是 Chromium 官方的 `/MT`，以与 xmake-repo 预编译包一致；
-  运行时需要 VC++ 运行库（本机 System32 已有）。
-- 消费方约束：必须是 clang-cl（Chromium 头文件对 MSVC 直接 `#error`）、C++20、
-  `/MD`。xmake 方式下 C++20/宏/选项/链接库由 `chromium_base` 自动传递；SDK 方式下
-  由 `chromium-base-config.cmake` 传递。
+- 本仓库构建默认用 `/MD`（动态 CRT），但不是硬约束：库跟随使用方工程的运行库
+  （`/MT` 也可，例如 Node/V8 插件工程）。最终二进制里所有目标文件必须同 CRT。
+- 消费方约束：必须是 clang-cl（Chromium 头文件对 MSVC 直接 `#error`）、C++20 或
+  更高、与库一致的运行库。xmake 方式下宏/选项/链接库由 `chromium_base` 自动传递；
+  SDK 方式下由 `chromium-base-config.cmake` 传递。
 - 未包含 `base/test/`（`TestSuite`、`TaskEnvironment` 等）；测试入口在
   `tests/test_main.cc` 中自建等价的最小全局状态。
 - `chromium_base.lib` 约 71 MB（含 `/Z7` 调试信息）；SDK 约 100 MB（含 abseil /

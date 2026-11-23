@@ -29,6 +29,14 @@ set_xmakever("2.9.0")
 set_encodings("utf-8")
 set_languages("cxx20")
 
+-- The library follows the project's CRT (see base.lua).  Standalone builds are
+-- documented as /MD because build.ps1 passes --runtimes=MD; keep that as the
+-- default here as well, while still honouring an explicit --runtimes= so that
+-- packages and targets cannot end up on different CRTs (LNK2038).
+if not get_config("runtimes") then
+    set_runtimes("MD")
+end
+
 add_rules("mode.release", "mode.debug")
 
 -- Defines the `base_compiler` option, target("chromium_base") and its
