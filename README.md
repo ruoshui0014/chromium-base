@@ -285,7 +285,7 @@ Chromium 基础设施（perfetto、PartitionAlloc、ICU、Rust、libc++）的子
 
 | 子系统 | 处理方式 | 原因 / 影响 |
 | --- | --- | --- |
-| 翻译单元清单 | 直接取自 GN 产物 `out/clang_x64_release/obj/base/base.ninja`（Windows x64 official release 的 448 个 TU），见 `tools/base_sources_win_x64_release.txt` | 与上游编译集合一致，不是手工挑的 |
+| 翻译单元清单 | 直接取自 GN 产物 `out/clang_x64_release/obj/base/base.ninja`（Windows x64 official release，去重后 407 个 TU：406 个 `.cc` + `superfasthash.c`），见 `tools/base_sources_win_x64_release.txt` | 与上游编译集合一致，不是手工挑的 |
 | `enable_base_tracing = false` | 去掉 `base/trace_event/**`、`base/tracing/**`，改用上游的 `trace_event/trace_event_stub.cc` + `shims/trace_event_disabled.cc` | 该开关对应上游 GN 的 else 分支；避免引入 perfetto/protobuf。`TRACE_EVENT` 宏编译为 no-op |
 | `use_partition_alloc = false` | 去掉 `base/allocator/**`、`base/sampling_heap_profiler/**`；保留 partition_alloc **头文件**（`raw_ptr` 需要）并加 `shims/partition_alloc_disabled.cc` | 免去编译/链接整个 PartitionAlloc；`raw_ptr` 退化为 no-op 实现，`malloc` 由 CRT 提供 |
 | BoringSSL | 使用 xmake-repo 的 `boringssl 2025.11.24` | 完整实现，安全更新有保障；不再需要自定义 CNG 替身 |
@@ -298,6 +298,35 @@ Chromium 基础设施（perfetto、PartitionAlloc、ICU、Rust、libc++）的子
 | libc++ | 使用 MSVC STL + `/MD` | Chromium 官方用自带 libc++，但 libc++ 需要额外编译/打包库；base 的公开接口与 STL 实现无关 |
 | 平台代码 | 只编译 Windows 分支（`_win.cc`、`win/**`） | 抽取自 Windows x64 的 GN 目标；android/apple/fuchsia/posix 源文件未纳入 |
 | `base/test/`、fuzzer、perftests | 未包含 | 它们是独立的 GN target；测试模块由 `tests/` 用 googletest 重写 |
+
+### 完整性核查
+
+和上游 `//base` 全量相比，本库是**一个具体构建配置的闭包**，不是全量：
+
+| 范围 | 上游 `//base` | 本库 | 说明 |
+| --- | --- | --- | --- |
+| `.cc` | 1614 | 407 | 缺 1207 个：测试/fuzzer/perftest 717、其它平台 260、PartitionAlloc 100、tracing 33、i18n 21、profiler 8、sampling heap profiler 4、其它 64 |
+| `.h` | 1236 | 1224 | 只缺 12 个，全部是 `third_party/double_conversion/**`（改用 xmake-repo 的包） |
+| Windows 专有 `.cc` | — | 缺 3 个 | `win/dllmain.cc`（base 作为 DLL 时用）、`win/dispatch_stub.cc`（`base::win::test` 测试桩）、`win/scoped_handle_test_dll.cc`（测试 DLL），都不影响静态库 API |
+
+"其它 64" 里主要是：double-conversion 源码（已换成包）、Linux/macOS 专用实现（`*_freebsd.cc`、
+`*_openbsd.cc`、`*_chromeos.cc`、`*_kqueue.cc`、`*_epoll.cc`、`*_inotify.cc`、`*_fsevents.cc`、
+`message_pump_glib.cc`、`symbolize/`、`xdg_user_dirs/`）、测试辅助（`timer/mock_timer.cc`、
+`task/.../test_task_factory.cc` 等）、Rust 桥（`logging/rust_log_integration.cc`）、ICU 时间
+（`time/time_exploded_icu.cc`）以及 `version_info/`（依赖 Chromium 生成的版本头）。
+
+随时可以复核这些数字：
+
+```powershell
+python tools/base_completeness.py --upstream E:\src\chromium120.0.6099.299\src
+```
+
+带上默认的 `--manifest tools/base_sources_win_x64_release.txt` 时，它还会核对“磁盘上的每个 `.cc`
+是否都在编译清单里”：当前磁盘 407 个 `.cc`、清单 406 个 `.cc` + 1 个 `.c`，唯一差集是
+`json/json_reader.cc`（本库手写的 C++ 解析版，由 xmake 的 `base/**/*.cc` 通配自动编译）。
+
+如果确实需要更全的抽取：换一份带 tracing / PartitionAlloc / debug 配置的 GN 产物重新跑
+`tools/extract_from_chromium.py`，或按需从上游补 `i18n/`、`win/dllmain.cc` 等子系统。
 
 裁剪带来的**行为差异**（都已文档化，并尽量用测试覆盖）：
 
