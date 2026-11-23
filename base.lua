@@ -92,6 +92,29 @@ option("base_runtimes", function ()
 end)
 
 -- ---------------------------------------------------------------------------
+-- Crypto backend
+-- ---------------------------------------------------------------------------
+-- //base only needs MD5, SHA-1, SHA-256, RAND_bytes and CRYPTO_memcmp.  There
+-- are two ways to get them:
+--
+--   boringssl (default) -> the xmake-repo boringssl package (MSVC ABI only).
+--   cng                 -> the bundled Windows CNG implementation in compat/
+--                          (always used by the MinGW toolchains, which have no
+--                          usable BoringSSL build).
+--
+-- A consumer that already ships BoringSSL in the final binary must select cng:
+-- a Node addon links node.lib, whose import member exports the whole OpenSSL
+-- surface, and a second copy produces one LNK2005 per symbol.
+option("base_crypto", function () 
+    set_default("boringssl")
+    set_values("boringssl", "cng")
+    set_description("Crypto backend for chromium_base: boringssl | cng")
+end)
+
+local crypto_backend = (get_config("base_crypto") or "boringssl"):lower()
+local use_shim_crypto = is_gnu or crypto_backend == "cng"
+
+-- ---------------------------------------------------------------------------
 -- Third-party dependencies: prefer xmake-repo, pin what Chromium 120 uses.
 -- ---------------------------------------------------------------------------
 add_requires("abseil 20230802.1")
@@ -100,12 +123,12 @@ add_requires("double-conversion v3.3.0")
 -- gtest is needed at compile time even for the library: base/gtest_prod_util.h
 -- (pulled in by base/time/time.h and others) includes <gtest/gtest_prod.h>.
 add_requires("gtest v1.14.0", {configs = {gmock = false}})
-if not is_gnu then
+if not use_shim_crypto then
     add_requires("boringssl 2025.11.24")
 end
 
 local BASE_PACKAGES = {"abseil", "zlib", "double-conversion", "gtest"}
-if not is_gnu then
+if not use_shim_crypto then
     table.insert(BASE_PACKAGES, "boringssl")
 end
 
@@ -287,10 +310,21 @@ target("chromium_base", function ()
         end
     else
         add_cxxflags(PRIVATE_GNU_FLAGS)
-        -- No BoringSSL build for MinGW: use the bundled CNG implementation.
+        remove_files(GNU_UNSUPPORTED_SOURCES)
+    end
+
+    if use_shim_crypto then
+        -- No BoringSSL build: use the bundled CNG implementation instead
+        -- (exactly what the MinGW toolchains already use).
         add_includedirs(path.join(ROOT, "compat"))
         add_files(path.join(ROOT, "compat/crypto_shim.cc"))
-        remove_files(GNU_UNSUPPORTED_SOURCES)
+        if is_gnu then
+            -- mingw-w64 lacks usable <wrl/implements.h>, <atldef.h> and
+            -- <mdmregistration.h>; these stand-ins must not shadow the real
+            -- Windows SDK / MSVC headers, so they live in their own directory
+            -- and are only visible to GNU ABI builds.
+            add_includedirs(path.join(ROOT, "compat/mingw"))
+        end
     end
 
     -- Public configuration: exported to anything that does
@@ -308,8 +342,14 @@ target("chromium_base", function ()
         add_cxxflags(PUBLIC_MSVC_FLAGS, {public = true})
     else
         add_cxxflags(PUBLIC_GNU_FLAGS, {public = true})
-        -- The CNG shim headers must shadow any system openssl.
+    end
+    if use_shim_crypto then
+        -- Public //base headers (base/rand_util.h, base/hash/md5_boringssl.h)
+        -- include <openssl/...>, so consumers need the shim headers too.
         add_includedirs(path.join(ROOT, "compat"), {public = true})
+        if is_gnu then
+            add_includedirs(path.join(ROOT, "compat/mingw"), {public = true})
+        end
     end
     add_packages(BASE_PACKAGES, {public = true})
     add_syslinks(BASE_SYSLINKS, {public = true})

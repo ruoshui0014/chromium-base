@@ -100,8 +100,11 @@ msvc       ok        ok
     `_builtin_unreachable`、`VariantCopy/VariantCompare` 等编译器差异；
   - MSVC 的 `C2712`（SEH + C++ 对象）、非成员 `operator<=>= default`（C2610）、
     类内成员模板显式特化（GCC）等。
-- `compat/` 提供 MinGW 缺失的头部：`wrl/implements.h`（最小 RuntimeClass/Make 实现）、
-  `atldef.h`、`mdmregistration.h`、`openssl/*`（CNG 替身）。
+- `compat/` 放两类替身：
+  - `compat/openssl/*`：BoringSSL 的最小替身声明（CNG 实现见 `compat/crypto_shim.cc`），
+    MinGW 与 `--base_crypto=cng` 两种构建都使用；
+  - `compat/mingw/*`：minGW 缺失的 `wrl/implements.h`（最小 RuntimeClass/Make 实现）、
+    `atldef.h`、`mdmregistration.h`，只对 GNU ABI 构建可见（MSVC ABI 用系统自带）。
 
 **MinGW 的已知限制**（mingw-w64 平台缺陷，不是本库缺失）：`base/win/vector.cc`、
 `base/win/win_util.cc`、`base/win/winrt_storage_util.cc` 依赖 Windows Runtime ABI 头，
@@ -192,6 +195,20 @@ target("app")
 目标上，不会改动使用方工程的标准），对外只要求「C++20 或更高」，不再向使用方
 传递 `/std:c++20`，所以使用方用 C++23 构建时不会被降级。
 
+**加密后端（BoringSSL）**：默认链接 xmake-repo 的 `boringssl` 包。如果使用方的
+最终二进制里**已经有 BoringSSL**，必须改用库自带的 CNG 实现，否则每个符号都会
+撞成 `LNK2005`：
+
+```powershell
+xmake f --base_crypto=cng -y      # 不链接 boringssl 包，改用 compat/crypto_shim.cc
+```
+
+典型场景是 Node 原生插件：`node.lib` 是 node.exe 的导入库，它的导出表里包含整套
+OpenSSL/BoringSSL 符号（`SSL_*`、`ERR_*`、`MD5_*`、`SHA256_*`、`RAND_bytes`…），
+再链一份 BoringSSL 就会出现「`SSL_get_error` 已经在 node.lib 中定义」。CNG 后端的
+符号名都带 `chromium_base_` 前缀（见 `compat/openssl/base.h`），不会与使用方的
+BoringSSL 冲突。
+
 **注意**：库是 release 配置产物，公开宏里带 `NDEBUG` + `OFFICIAL_BUILD`，因此
 使用方的编译单元里 `DCHECK`/`ABSL_DCHECK`/`assert` 也会失效（这是为了让头文件内联
 代码与库保持一致，必须如此）。用 C++20 及以上标准的 debug 工程可以使用本库，但
@@ -248,7 +265,7 @@ pkg-config 使用方：`PKG_CONFIG_PATH=<repo>/sdk/lib/pkgconfig`，
 | abseil | ✅ `abseil` | `add_requires` | **20230802.1** | Chromium 120 同期的 LTS；xmake-repo 提供该版本，直接 pin |
 | zlib | ✅ `zlib` | `add_requires` | **v1.3.1** | `base/metrics/crc32.cc` 用 `crc32_z` |
 | double-conversion | ✅ `double-conversion` | `add_requires` | **v3.3.0** | 替代 `base/third_party/double_conversion`（Chromium 的副本只是拆分了源文件） |
-| BoringSSL | ✅ `boringssl` | `add_requires` | **2025.11.24** | 完整 BoringSSL（MD5/SHA-1/SHA-256/RAND/CRYPTO_memcmp），替代最初的 CNG 替身 |
+| BoringSSL | ✅ `boringssl` | `add_requires` | **2025.11.24** | 完整 BoringSSL（MD5/SHA-1/SHA-256/RAND/CRYPTO_memcmp）；`--base_crypto=cng` 时可换成自带的 CNG 替身（使用方已有 BoringSSL 时必需） |
 | googletest | ✅ `gtest` | `add_requires` | **v1.14.0** | 仅测试用（`gmock=false`），Chromium 120 DEPS 固定的提交接近 v1.14 |
 | modp_b64 | ❌ 无此包 | vendored | — | `third_party/modp_b64` |
 | cityhash | ❌ 无此包 | vendored | 1.0.3 系 | `base/third_party/cityhash` |
@@ -310,7 +327,7 @@ Chromium 基础设施（perfetto、PartitionAlloc、ICU、Rust、libc++）的子
 | 翻译单元清单 | 直接取自 GN 产物 `out/clang_x64_release/obj/base/base.ninja`（Windows x64 official release，去重后 407 个 TU：406 个 `.cc` + `superfasthash.c`），见 `tools/base_sources_win_x64_release.txt` | 与上游编译集合一致，不是手工挑的 |
 | `enable_base_tracing = false` | 去掉 `base/trace_event/**`、`base/tracing/**`，改用上游的 `trace_event/trace_event_stub.cc` + `shims/trace_event_disabled.cc` | 该开关对应上游 GN 的 else 分支；避免引入 perfetto/protobuf。`TRACE_EVENT` 宏编译为 no-op |
 | `use_partition_alloc = false` | 去掉 `base/allocator/**`、`base/sampling_heap_profiler/**`；保留 partition_alloc **头文件**（`raw_ptr` 需要）并加 `shims/partition_alloc_disabled.cc` | 免去编译/链接整个 PartitionAlloc；`raw_ptr` 退化为 no-op 实现，`malloc` 由 CRT 提供 |
-| BoringSSL | 使用 xmake-repo 的 `boringssl 2025.11.24` | 完整实现，安全更新有保障；不再需要自定义 CNG 替身 |
+| BoringSSL | 使用 xmake-repo 的 `boringssl 2025.11.24` | 完整实现，安全更新有保障；`--base_crypto=cng` 时改用 `compat/crypto_shim.cc`（MinGW 一直如此） |
 | zlib | 使用 xmake-repo 的 `zlib v1.3.1` | `crc32_z` 由真实 zlib 提供 |
 | double-conversion | 使用 xmake-repo 的 `double-conversion v3.3.0` | 删除 `base/third_party/double_conversion`，include 改为 `<double-conversion/...>` |
 | abseil | 使用 xmake-repo 的 `abseil 20230802.1` | 版本对齐 Chromium 120 |
@@ -368,7 +385,7 @@ python tools/base_completeness.py --upstream E:\src\chromium120.0.6099.299\src
 | --- | --- | --- |
 | `//base:base`（component/static_library） | `target("chromium_base")` (`static`, 产物 `chromium_base.lib`) | `base/*.cc` + `base/**/*.cc` + shims；定义在 `base.lua` |
 | `//third_party/abseil-cpp:absl` | **xmake-repo `abseil` 包** | 不再 vendored/自建 target |
-| `//third_party/boringssl` | **xmake-repo `boringssl` 包** | 不再有 CNG 替身 |
+| `//third_party/boringssl` | **xmake-repo `boringssl` 包**（或 `--base_crypto=cng` → `compat/crypto_shim.cc`） | CNG 替身只在 MinGW / 使用方已有 BoringSSL 时使用 |
 | `//third_party/zlib` | **xmake-repo `zlib` 包** | 只用到 `crc32_z` |
 | `//base/third_party/double_conversion` | **xmake-repo `double-conversion` 包** | `static_library("double_conversion")` → package |
 | `//testing/gtest`、`//testing/gmock` | **xmake-repo `gtest` 包** | `gmock=false` |
