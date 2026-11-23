@@ -34,3 +34,12 @@ target("run_loop_demo")
     -- Must match the CRT the library and the xmake-repo packages were built
     -- with (the clang-cl toolchain defaults to /MT otherwise).
     set_runtimes("MD")
+
+-- RunLoop + I/O demo (IOCP file read, IOCP socket recv, ThreadPool blocking
+-- read).
+target("io_demo")
+    set_kind("binary")
+    add_files("io_main.cc")
+    add_deps("chromium_base")
+    set_runtimes("MD")
+    add_syslinks("ws2_32")

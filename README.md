@@ -21,7 +21,7 @@
 | 一键脚本 `build.ps1` | ✅ 配置 + 编译 + 运行全部测试 |
 | 全量重建（删除 build/ 后） | ✅ 可复现 |
 | **被其他工程消费** | ✅ 两种方式都验证通过：xmake 源码集成（`examples/xmake-consumer`）、SDK + CMake `find_package`（`examples/cmake-consumer`）；一键验证 `tools/verify_consumers.ps1` |
-| **RunLoop 任务示例** | ✅ `examples/run_loop`（也可 `xmake build base_run_loop_demo && xmake run base_run_loop_demo`）：QuitClosure / 延时任务 / 嵌套 RunLoop / RepeatingTimer / RunUntilIdle 五种用法 |
+| **RunLoop 任务示例** | ✅ `examples/run_loop`：`base_run_loop_demo`（QuitClosure / 延时任务 / 嵌套 RunLoop / RepeatingTimer / RunUntilIdle）；`base_io_demo`（IOCP 异步文件读 + IOCP socket recv + 线程池阻塞 I/O）|
 | **多编译器** | ✅ **clang-cl / MSVC / MinGW gcc / MinGW clang** 四种都可构建；一键验证 `tools/verify_toolchains.ps1`（详见「多编译器支持」） |
 
 ## 多编译器支持
@@ -145,7 +145,7 @@ xmake build -j 16 chromium_base base_tests base_smoke
 ```
 examples/xmake-consumer/     # xmake 源码集成
 examples/cmake-consumer/     # SDK + CMake find_package
-examples/run_loop/           # base::RunLoop 任务案例（5 种用法）
+examples/run_loop/           # base::RunLoop 任务案例（main.cc）+ I/O 案例（io_main.cc）
 tools/verify_consumers.ps1   # 一键构建并运行上面两个示例
 ```
 

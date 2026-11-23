@@ -1,0 +1,36 @@
+{
+  "C_Cpp.default.intelliSenseMode": "clang-x64",
+  "C_Cpp.intelliSenseEngine": "disabled",
+  "clangd.path": "D:/Program Files/LLVM/bin/clangd.exe",
+  "windows": {
+    "clangd.path": "D:/Program Files/LLVM/bin/clangd.exe"
+  },
+  "linux": {
+    "clangd.path": "/usr/bin/clangd"
+  },
+  "clangd.arguments": [
+    "--compile-commands-dir=.vscode",
+    "--clang-tidy",
+    "--use-dirty-headers",
+    "--background-index",
+    "--background-index-priority=normal",
+    "--j=4",
+    "--completion-style=detailed",
+    "--header-insertion=iwyu",
+    "--header-insertion-decorators",
+    "--function-arg-placeholders=1",
+    "--ranking-model=decision_forest",
+    "--pch-storage=memory",
+    "--enable-config",
+    "--limit-results=100",
+    "--limit-references=100",
+  ],
+  "editor.formatOnSave": true,
+
+  "cppClassCreator.classNameStyle": "PascalCase",
+  "cppClassCreator.headerFileName": "${ClassSnake}.h",
+  "cppClassCreator.sourceFileName": "${ClassSnake}.cpp",
+  "cppClassCreator.askNamespace": true,
+  "json.format.enable": false,
+  "xmake.status.showToolchain": true,
+}

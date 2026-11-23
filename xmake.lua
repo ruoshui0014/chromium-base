@@ -77,6 +77,17 @@ target("base_run_loop_demo")
     set_default(false)
     set_targetdir("build/tests")
 
+-- RunLoop + I/O sample: IOCP file read, IOCP socket recv, ThreadPool blocking
+-- read (examples/run_loop/io_main.cc).
+target("base_io_demo")
+    set_kind("binary")
+    add_files("examples/run_loop/io_main.cc")
+    add_deps("chromium_base")
+    set_runtimes("MD")
+    add_syslinks("ws2_32")
+    set_default(false)
+    set_targetdir("build/tests")
+
 
 
 
